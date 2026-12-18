@@ -58,7 +58,7 @@
 ## Impact
 
 - **Код.** Новый Go-модуль `github.com/mesilov-llm-wiki/mesilov-llm-wiki-mcp`,
-  Go 1.27. На машине разработки Go сейчас не установлен.
+  Go 1.27.
 - **Зависимости.** Официальный Go SDK для MCP
   (`modelcontextprotocol/go-sdk`), стеммер Snowball для русского и
   английского, разбор YAML.
