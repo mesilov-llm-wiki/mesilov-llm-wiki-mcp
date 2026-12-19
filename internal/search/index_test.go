@@ -75,6 +75,15 @@ func TestRefresh(t *testing.T) {
 	expect("coconut", b)
 	fixture(t, dir, "yellow", stamp)
 	expect("yellow", a)
+	hidden := filepath.Join(dir, "knowledge/.hidden.md")
+	if e := os.Rename(filepath.Join(dir, a), hidden); e != nil {
+		t.Fatal(e)
+	}
+	expect("yellow", "")
+	if e := os.Rename(hidden, filepath.Join(dir, a)); e != nil {
+		t.Fatal(e)
+	}
+	expect("yellow", a)
 	if e := os.Remove(filepath.Join(dir, b)); e != nil {
 		t.Fatal(e)
 	}
@@ -160,4 +169,66 @@ func TestFTS(t *testing.T) {
 		}
 		when = when.Add(24 * time.Hour)
 	}
+}
+func TestOrder(t *testing.T) {
+	dir := t.TempDir()
+	testwiki.Write(t, dir, "index.md", "---\nokf_version: 0.3\n---")
+	pages := map[string]string{
+		"knowledge/body.md":   "# Заметки\n\nЗдесь упомянут тариф.\n",
+		"knowledge/title.md":  "# Тариф\n\nЗдесь упомянут прайс.\n",
+		"knowledge/both.md":   "# Заметки\n\nЛимит и квота вместе.\n",
+		"knowledge/one.md":    "# Заметки\n\nЛимит без второго.\n",
+		"knowledge/b-tie.md":  "# Заметки\n\nОдинаковый маркер.\n",
+		"knowledge/a-tie.md":  "# Заметки\n\nОдинаковый маркер.\n",
+		"knowledge/term.md":   "Поле stale_after задаёт срок.\n",
+		"knowledge/nterm.md":  "Поле stale_after задаёт дату.\n",
+		"knowledge/filler.md": "# Прочее\n\nПросто текст про другое.\n",
+	}
+	for name, body := range pages {
+		testwiki.Write(t, dir, name, body)
+	}
+	before := tree(t, dir)
+	w, e := corpus.Open(dir)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer w.Close()
+	idx := newIndex(t)
+	defer func() {
+		if after := tree(t, dir); after != before {
+			t.Errorf("search changed the wiki:\n%s\n%s", before, after)
+		}
+	}()
+	for _, tc := range []struct{ q, first, second string }{
+		{"тариф", "knowledge/title.md", "knowledge/body.md"},
+		{"лимит квота", "knowledge/both.md", "knowledge/one.md"},
+		{"маркер", "knowledge/a-tie.md", "knowledge/b-tie.md"},
+		{"\"stale_after\" срок", "knowledge/term.md", "knowledge/nterm.md"},
+	} {
+		r, e := idx.Search(w, tc.q, "knowledge", 10, time.Now())
+		if e != nil || r.Total != 2 || r.Hits[0].Path != tc.first || r.Hits[1].Path != tc.second {
+			t.Errorf("%s: %+v %v", tc.q, r.Hits, e)
+		}
+	}
+}
+
+// tree lists every entry with size, mode and modification time.
+func tree(t *testing.T, dir string) string {
+	t.Helper()
+	var b strings.Builder
+	err := filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(&b, "%s %d %v %d\n", p, info.Size(), info.Mode(), info.ModTime().UnixNano())
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b.String()
 }

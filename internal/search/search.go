@@ -41,6 +41,7 @@ type query struct {
 	fallback bool
 	phrases  []string
 	cache    map[string]string
+	norm     map[string]string
 	original string
 }
 
@@ -135,14 +136,45 @@ func snippet(s string, pos int) string {
 	return strings.TrimSpace(s[start:end])
 }
 
+// normalize turns text into space-separated stems without stop words and
+// one-letter words. Results are cached by the word as written, which skips
+// lower-casing and stemming for repeated words during indexing.
 func (q *query) normalize(s string) string {
+	if q.norm == nil {
+		q.norm = map[string]string{}
+	}
 	var b strings.Builder
-	for _, word := range tokens(s) {
-		if utf8.RuneCountInString(word) < 2 || english.IsStopWord(word) || russian.IsStopWord(strings.ReplaceAll(word, "ё", "е")) {
+	start := -1
+	emit := func(word string) {
+		v, ok := q.norm[word]
+		if !ok {
+			lower := strings.ToLower(word)
+			if utf8.RuneCountInString(lower) >= 2 && !english.IsStopWord(lower) && !russian.IsStopWord(strings.ReplaceAll(lower, "ё", "е")) {
+				v = q.stem(lower)
+			}
+			if len(q.norm) < 65536 {
+				q.norm[word] = v
+			}
+		}
+		if v != "" {
+			b.WriteString(v)
+			b.WriteByte(' ')
+		}
+	}
+	for i, r := range s {
+		if r < utf8.RuneSelf && ('a' <= r && r <= 'z' || 'A' <= r && r <= 'Z' || '0' <= r && r <= '9') || r >= utf8.RuneSelf && (unicode.IsLetter(r) || unicode.IsDigit(r)) {
+			if start < 0 {
+				start = i
+			}
 			continue
 		}
-		b.WriteString(q.stem(word))
-		b.WriteByte(' ')
+		if start >= 0 {
+			emit(s[start:i])
+			start = -1
+		}
+	}
+	if start >= 0 {
+		emit(s[start:])
 	}
 	return b.String()
 }

@@ -2,7 +2,10 @@ package search
 
 import (
 	"io/fs"
+	"maps"
 	"os"
+	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -62,12 +65,14 @@ func newView() (*view, error) {
 	}
 	if err = fts5.Register(db); err == nil {
 		// Keep original pages in Go for exact substring checks and line numbers.
-		// SQLite only needs postings and the unindexed path.
+		// SQLite only needs postings and the unindexed path. Columns already
+		// hold lower-case stems separated by spaces, so the ASCII tokenizer
+		// splits them exactly and avoids Unicode tables in the hot path.
 		err = db.Exec(`PRAGMA temp_store=MEMORY;
  CREATE VIRTUAL TABLE docs USING fts5(
  path UNINDEXED, title, description, filename, headings, body,
  content='', contentless_delete=1, contentless_unindexed=1,
- tokenize='unicode61 remove_diacritics 0'
+ tokenize='ascii'
  )`)
 	}
 	if err != nil {
@@ -149,43 +154,77 @@ func (v *view) refresh(w *corpus.Wiki, scope string) (err error) {
 		return err
 	}
 	defer ins.Close()
-	analyzer := &query{cache: map[string]string{}}
-	for name, st := range files {
-		f, skip, e := w.Scan(name)
-		if e != nil {
+	// Reading, parsing and stemming dominate a cold build, so they run in
+	// parallel. SQLite inserts stay on this goroutine.
+	names := slices.Sorted(maps.Keys(files))
+	rows := make([]row, len(names))
+	next := make(chan int)
+	var wg sync.WaitGroup
+	for range min(runtime.GOMAXPROCS(0), len(names)) {
+		wg.Go(func() {
+			analyzer := &query{cache: map[string]string{}}
+			for i := range next {
+				rows[i] = analyze(w, names[i], files[names[i]], analyzer)
+			}
+		})
+	}
+	for i := range names {
+		next <- i
+	}
+	close(next)
+	wg.Wait()
+	for i, r := range rows {
+		if !r.ok {
 			continue
 		}
-		doc := document{stamp: st, kind: f.Kind, skipped: skip}
-		var title, desc string
-		var body, heads strings.Builder
-		if f.Kind == corpus.Text && !skip {
-			p := page.Parse(name, f.Text)
-			doc.page = p
-			title, desc = p.Title, p.Description
-			for _, line := range p.Lines[p.Header.Lines:] {
-				out := &body
-				if strings.HasPrefix(line, "##") {
-					out = &heads
-				}
-				out.WriteString(line)
-				out.WriteByte('\n')
-			}
-		}
-		for i, value := range []string{name, title, desc, pathWords(name), heads.String(), body.String()} {
-			if i != 0 {
-				value = analyzer.normalize(value)
-			}
-			if err = ins.BindText(i+1, value); err != nil {
+		for j, value := range r.columns {
+			if err = ins.BindText(j+1, value); err != nil {
 				return err
 			}
 		}
 		if err = ins.Exec(); err != nil {
 			return err
 		}
-		doc.id = v.db.LastInsertRowID()
-		v.docs[name] = doc
+		r.doc.id = v.db.LastInsertRowID()
+		v.docs[names[i]] = r.doc
 	}
 	return nil
+}
+
+type row struct {
+	ok      bool
+	doc     document
+	columns [6]string
+}
+
+// A file that disappears or becomes unreadable after the walk is left out,
+// exactly as if the walk had not seen it.
+func analyze(w *corpus.Wiki, name string, st stamp, analyzer *query) row {
+	f, skip, err := w.Scan(name)
+	if err != nil {
+		return row{}
+	}
+	r := row{ok: true, doc: document{stamp: st, kind: f.Kind, skipped: skip}}
+	var title, desc string
+	var body, heads strings.Builder
+	if f.Kind == corpus.Text && !skip {
+		p := page.Parse(name, f.Text)
+		r.doc.page = p
+		title, desc = p.Title, p.Description
+		for _, line := range p.Lines[p.Header.Lines:] {
+			out := &body
+			if strings.HasPrefix(line, "##") {
+				out = &heads
+			}
+			out.WriteString(line)
+			out.WriteByte('\n')
+		}
+	}
+	r.columns[0] = name
+	for i, value := range []string{title, desc, pathWords(name), heads.String(), body.String()} {
+		r.columns[i+1] = analyzer.normalize(value)
+	}
+	return r
 }
 
 // FTS5 bm25 returns smaller scores for stronger matches. Quote each stem
