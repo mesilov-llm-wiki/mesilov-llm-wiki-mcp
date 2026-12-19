@@ -50,6 +50,9 @@ func Open(dir string) (*Wiki, error) {
 
 func (w *Wiki) Close() error { return w.root.Close() }
 
+// RootInfo identifies the directory pinned by Open even if its symlink moves.
+func (w *Wiki) RootInfo() (fs.FileInfo, error) { return w.root.Stat(".") }
+
 func (w *Wiki) check() error {
 	if info, err := w.stat("knowledge"); err != nil || !info.IsDir() {
 		return errors.New("missing knowledge directory")
@@ -222,6 +225,18 @@ func (w *Wiki) List(p string) ([]File, error) {
 // Files walks metadata only. Large files can be skipped before opening them.
 func (w *Wiki) Files(scope string) ([]string, error) {
 	var files []string
+	err := w.WalkFiles(scope, func(name string, _ fs.FileInfo) {
+		files = append(files, name)
+	})
+	if err != nil {
+		return nil, err
+	}
+	slices.Sort(files)
+	return files, nil
+}
+
+// WalkFiles visits visible files with the metadata already checked by the walk.
+func (w *Wiki) WalkFiles(scope string, visit func(string, fs.FileInfo)) error {
 	var walk func(string) error
 	walk = func(dir string) error {
 		names, err := w.entries(dir)
@@ -238,26 +253,29 @@ func (w *Wiki) Files(scope string) ([]string, error) {
 					return err
 				}
 			} else {
-				files = append(files, n)
+				visit(n, info)
 			}
 		}
 		return nil
 	}
 	if scope == "knowledge" || scope == "all" {
-		files = append(files, "index.md")
+		index, err := w.stat("index.md")
+		if err != nil {
+			return err
+		}
+		visit("index.md", index)
 		if err := walk("knowledge"); err != nil {
-			return nil, err
+			return err
 		}
 	}
 	if scope == "raw" || scope == "all" {
 		if _, err := w.stat("raw"); err == nil {
 			if err := walk("raw"); err != nil {
-				return nil, err
+				return err
 			}
 		}
 	}
-	slices.Sort(files)
-	return files, nil
+	return nil
 }
 
 func (w *Wiki) Scan(p string) (f File, skipped bool, err error) {

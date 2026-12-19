@@ -1,16 +1,16 @@
-// Package search ranks visible files by distinct terms and best matching field.
+// Package search searches a per-server SQLite FTS5 index of visible files.
 package search
 
 import (
-	"cmp"
 	"errors"
 	"fmt"
+	"maps"
 	"path"
 	"regexp"
-	"runtime"
+
 	"slices"
 	"strings"
-	"sync"
+
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -18,13 +18,12 @@ import (
 	"github.com/kljensen/snowball/english"
 	"github.com/kljensen/snowball/russian"
 	"github.com/mesilov-llm-wiki/mesilov-llm-wiki-mcp/internal/corpus"
-	"github.com/mesilov-llm-wiki/mesilov-llm-wiki-mcp/internal/page"
 )
 
 type Searcher interface {
 	Search(*corpus.Wiki, string, string, int, time.Time) (Result, error)
 }
-type Scanner struct{}
+
 type Result struct {
 	Hits                      []Hit
 	Hints                     []string
@@ -33,13 +32,13 @@ type Result struct {
 type Hit struct {
 	Path, Title, Type, Description, Warnings string
 	Snippets                                 []string
-	matches, weight                          int
 }
 
 var quotes = regexp.MustCompile(`"([^"]*)"`)
 
 type query struct {
 	terms    map[string]bool
+	fallback bool
 	phrases  []string
 	cache    map[string]string
 	original string
@@ -100,9 +99,15 @@ func parse(s string) *query {
 		}
 		return " "
 	})
-	for _, word := range strings.FieldsFunc(rest, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }) {
-		if utf8.RuneCountInString(word) >= 2 {
-			q.terms[q.stem(word)] = true
+	for _, word := range strings.Fields(q.normalize(rest)) {
+		q.terms[word] = true
+	}
+	if len(q.terms) == 0 && len(q.phrases) == 0 {
+		q.fallback = true
+		for _, word := range tokens(rest) {
+			if utf8.RuneCountInString(word) >= 2 {
+				q.terms[q.stem(word)] = true
+			}
 		}
 	}
 	return q
@@ -129,78 +134,97 @@ func snippet(s string, pos int) string {
 	}
 	return strings.TrimSpace(s[start:end])
 }
-func (q *query) rank(f corpus.File, w *corpus.Wiki, now time.Time) (Hit, bool) {
-	hit := Hit{Path: f.Path, Title: path.Base(f.Path)}
-	weights := map[string]int{}
-	field := func(s string, weight int, terms bool) int {
-		lower := strings.ToLower(s)
-		pos := -1
-		record := func(k string, i int) {
-			weights[k] = max(weights[k], weight)
-			if pos < 0 || i < pos {
-				pos = i
-			}
+
+func (q *query) normalize(s string) string {
+	var b strings.Builder
+	for _, word := range tokens(s) {
+		if utf8.RuneCountInString(word) < 2 || english.IsStopWord(word) || russian.IsStopWord(strings.ReplaceAll(word, "ё", "е")) {
+			continue
 		}
-		if terms && len(q.terms) > 0 {
-			q.words(lower, func(word string, i int) {
-				if q.terms[word] {
-					record(word, i)
-				}
-			})
-		}
-		for _, p := range q.phrases {
-			if i := strings.Index(lower, p); i >= 0 {
-				record("#"+p, i)
-			}
-		}
-		return pos
+		b.WriteString(q.stem(word))
+		b.WriteByte(' ')
 	}
-	field(pathWords(f.Path), 4, true)
-	field(f.Path, 4, false)
-	if f.Kind == corpus.Binary {
-		hit.Warnings = " [binary file, content unavailable]"
-	}
-	if f.Kind == corpus.Text && f.Text != "" {
-		p := page.Parse(f.Path, f.Text)
-		hit.Title, hit.Description, hit.Type = p.Title, p.Description, p.Type
-		if strings.HasSuffix(f.Path, ".md") {
-			if page.Field(p.Fields, "title") != "" || p.Title != path.Base(f.Path) {
-				field(p.Title, 8, true)
-			}
-			field(p.Description, 4, true)
-		}
-		for i := p.Header.Lines; i < len(p.Lines); i++ {
-			s := p.Lines[i]
-			weight := 1
-			if strings.HasPrefix(s, "##") {
-				weight = 2
-			}
-			if pos := field(s, weight, true); pos >= 0 && len(hit.Snippets) < 3 {
-				hit.Snippets = append(hit.Snippets, fmt.Sprintf("L%d: %s", i+1, snippet(s, min(pos, len(s)))))
-			}
-		}
-		if len(weights) > 0 {
-			hit.Warnings = p.Warnings(w, now)
-		}
-	}
-	for _, phrase := range q.phrases {
-		if weights["#"+phrase] == 0 {
-			return hit, false
-		}
-	}
-	hit.matches = len(weights)
-	for _, n := range weights {
-		hit.weight += n
-	}
-	return hit, hit.matches > 0
+	return b.String()
 }
 
-func (Scanner) Search(w *corpus.Wiki, s, scope string, limit int, now time.Time) (Result, error) {
+func (q *query) position(line string) int {
+	lower := strings.ToLower(line)
+	pos := -1
+	consider := func(i int) {
+		if i >= 0 && (pos < 0 || i < pos) {
+			pos = i
+		}
+	}
+	if len(q.terms) > 0 {
+		q.words(lower, func(word string, i int) {
+			if q.terms[word] {
+				consider(i)
+			}
+		})
+	}
+	for _, p := range q.phrases {
+		consider(strings.Index(lower, p))
+	}
+	return pos
+}
+
+func (d document) matches(name string, q *query) bool {
+	// Quoted text must also match punctuation and substrings within tokens.
+	// FTS phrase matching alone cannot enforce that contract.
+	contains := func(phrase string) bool {
+		match := func(s string) bool {
+			if q.fallback {
+				return q.position(s) >= 0
+			}
+			return strings.Contains(strings.ToLower(s), phrase)
+		}
+		if q.fallback && match(pathWords(name)) || !q.fallback && match(name) {
+			return true
+		}
+		if d.page == nil {
+			return false
+		}
+		p := d.page
+		if match(p.Title) || match(p.Description) {
+			return true
+		}
+		return slices.ContainsFunc(p.Lines[p.Header.Lines:], match)
+	}
+	if q.fallback {
+		return contains("")
+	}
+	for _, phrase := range q.phrases {
+		if !contains(phrase) {
+			return false
+		}
+	}
+	return true
+}
+
+func (d document) hit(name string, w *corpus.Wiki, q *query, now time.Time) Hit {
+	h := Hit{Path: name, Title: path.Base(name)}
+	if d.kind == corpus.Binary {
+		h.Warnings = " [binary file, content unavailable]"
+	}
+	if p := d.page; p != nil {
+		h.Title, h.Description, h.Type = p.Title, p.Description, p.Type
+		h.Warnings = p.Warnings(w, now)
+		for i := p.Header.Lines; i < len(p.Lines) && len(h.Snippets) < 3; i++ {
+			line := p.Lines[i]
+			if pos := q.position(line); pos >= 0 {
+				h.Snippets = append(h.Snippets, fmt.Sprintf("L%d: %s", i+1, snippet(line, min(pos, len(line)))))
+			}
+		}
+	}
+	return h
+}
+
+func (idx *Index) Search(w *corpus.Wiki, s, scope string, limit int, now time.Time) (Result, error) {
 	var r Result
 	if scope == "" {
 		scope = "knowledge"
 	}
-	if scope != "knowledge" && scope != "all" && scope != "raw" {
+	if scope != "knowledge" && scope != "raw" && scope != "all" {
 		return r, errors.New("invalid scope")
 	}
 	if limit < 1 {
@@ -211,47 +235,49 @@ func (Scanner) Search(w *corpus.Wiki, s, scope string, limit int, now time.Time)
 	if len(q.terms)+len(q.phrases) == 0 {
 		return r, errors.New("provide words to search for")
 	}
-	names, err := w.Files(scope)
+	idx.mu.Lock()
+	defer idx.mu.Unlock()
+	v, err := idx.current(w, scope)
 	if err != nil {
 		return r, err
 	}
-	workers := min(runtime.GOMAXPROCS(0), 8, len(names))
-	parts := make([]Result, workers)
-	var wg sync.WaitGroup
-	for i := range workers {
-		wg.Go(func() {
-			local := *q
-			local.cache = make(map[string]string)
-			r := &parts[i]
-			for j := i; j < len(names); j += workers {
-				name := names[j]
-				f, skipped, err := w.Scan(name)
-				if err != nil {
-					continue
-				}
-				if skipped {
-					r.Skipped++
-				}
-				if name == glossary && f.Kind == corpus.Text && !skipped {
-					r.hints(w, &local, f.Text)
-				}
-				if h, ok := local.rank(f, w, now); ok {
-					r.Hits = append(r.Hits, h)
-				}
+	if g, ok := v.docs[glossary]; ok && g.page != nil {
+		r.hints(w, q, strings.Join(g.page.Lines, "\n"))
+	}
+	for _, d := range v.docs {
+		if d.skipped {
+			r.Skipped++
+		}
+	}
+	var names []string
+	if !q.fallback {
+		names, err = v.ranked(slices.Sorted(maps.Keys(q.terms)))
+		if err != nil {
+			return r, err
+		}
+	}
+	if q.fallback || len(q.phrases) > 0 {
+		// A phrase is mandatory but the unquoted words are optional. Files
+		// matching only the phrases follow the ranked matches in path order.
+		seen := make(map[string]bool, len(names))
+		for _, name := range names {
+			seen[name] = true
+		}
+		for _, name := range slices.Sorted(maps.Keys(v.docs)) {
+			if !seen[name] {
+				names = append(names, name)
 			}
-		})
+		}
 	}
-	wg.Wait()
-	for _, part := range parts {
-		r.Hits = append(r.Hits, part.Hits...)
-		r.Skipped += part.Skipped
-		r.HintCount += part.HintCount
-		r.Hints = append(r.Hints, part.Hints...)
+	for _, name := range names {
+		d := v.docs[name]
+		if !d.matches(name, q) {
+			continue
+		}
+		r.Total++
+		if len(r.Hits) < limit {
+			r.Hits = append(r.Hits, d.hit(name, w, q, now))
+		}
 	}
-	slices.SortFunc(r.Hits, func(a, b Hit) int {
-		return cmp.Or(cmp.Compare(b.matches, a.matches), cmp.Compare(b.weight, a.weight), cmp.Compare(a.Path, b.Path))
-	})
-	r.Total = len(r.Hits)
-	r.Hits = r.Hits[:min(r.Total, limit)]
 	return r, nil
 }

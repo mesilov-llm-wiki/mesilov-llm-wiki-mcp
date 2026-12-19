@@ -65,7 +65,7 @@ func New(o Options) *mcp.Server {
 		o.Logs = io.Discard
 	}
 	if o.Searcher == nil {
-		o.Searcher = search.Scanner{}
+		o.Searcher = &search.Index{}
 	}
 	title := strings.TrimSpace(o.Name + " " + o.Description)
 	s := &service{Options: o, manual: title + "\n\n" + instructions, log: slog.New(slog.NewJSONHandler(o.Logs, nil))}

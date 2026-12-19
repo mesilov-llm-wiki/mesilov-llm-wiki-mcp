@@ -71,8 +71,9 @@ func TestGolden(t *testing.T) {
 	defer w.Close()
 	results := map[string][]string{}
 	var missed []string
+	index := newIndex(t)
 	for _, q := range bench.Questions {
-		r, e := (Scanner{}).Search(w, q.Query, "knowledge", 5, time.Now())
+		r, e := index.Search(w, q.Query, "knowledge", 5, time.Now())
 		if e != nil {
 			t.Fatal(e)
 		}

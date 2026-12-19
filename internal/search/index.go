@@ -1,0 +1,211 @@
+package search
+
+import (
+	"io/fs"
+	"os"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/mesilov-llm-wiki/mesilov-llm-wiki-mcp/internal/corpus"
+	"github.com/mesilov-llm-wiki/mesilov-llm-wiki-mcp/internal/page"
+	"github.com/ncruces/go-sqlite3"
+	"github.com/ncruces/go-sqlite3/ext/fts5"
+)
+
+// Index belongs to one MCP server. The mutex covers refresh and lookup so
+// searches pinned to different roots never observe each other's rows.
+type Index struct {
+	mu    sync.Mutex
+	root  fs.FileInfo
+	views map[string]*view
+}
+
+// Each scope has independent BM25 document frequencies. Build only on demand.
+type view struct {
+	db   *sqlite3.Conn
+	docs map[string]document
+}
+type stamp struct {
+	size     int64
+	modified time.Time
+}
+type document struct {
+	stamp
+	id      int64
+	kind    string
+	skipped bool
+	page    *page.Page
+}
+
+func (idx *Index) Close() error {
+	idx.mu.Lock()
+	defer idx.mu.Unlock()
+	return idx.reset()
+}
+func (idx *Index) reset() error {
+	var first error
+	for _, v := range idx.views {
+		if err := v.db.Close(); err != nil && first == nil {
+			first = err
+		}
+	}
+	idx.views = nil
+	idx.root = nil
+	return first
+}
+
+func newView() (*view, error) {
+	db, err := sqlite3.Open(":memory:")
+	if err != nil {
+		return nil, err
+	}
+	if err = fts5.Register(db); err == nil {
+		// Keep original pages in Go for exact substring checks and line numbers.
+		// SQLite only needs postings and the unindexed path.
+		err = db.Exec(`PRAGMA temp_store=MEMORY;
+ CREATE VIRTUAL TABLE docs USING fts5(
+ path UNINDEXED, title, description, filename, headings, body,
+ content='', contentless_delete=1, contentless_unindexed=1,
+ tokenize='unicode61 remove_diacritics 0'
+ )`)
+	}
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
+	return &view{db: db, docs: map[string]document{}}, nil
+}
+
+func (idx *Index) current(w *corpus.Wiki, scope string) (*view, error) {
+	root, err := w.RootInfo()
+	if err != nil {
+		return nil, err
+	}
+	if idx.root == nil || !os.SameFile(idx.root, root) {
+		if err := idx.reset(); err != nil {
+			return nil, err
+		}
+		idx.root = root
+		idx.views = make(map[string]*view)
+	}
+	v := idx.views[scope]
+	if v == nil {
+		v, err = newView()
+		if err != nil {
+			return nil, err
+		}
+		idx.views[scope] = v
+	}
+	if err = v.refresh(w, scope); err != nil {
+		// Never reuse a partially refreshed view or serve stale hits on failure.
+		delete(idx.views, scope)
+		v.db.Close()
+		return nil, err
+	}
+	return v, nil
+}
+
+func (v *view) refresh(w *corpus.Wiki, scope string) (err error) {
+	files := make(map[string]stamp, len(v.docs))
+	err = w.WalkFiles(scope, func(name string, info fs.FileInfo) {
+		files[name] = stamp{info.Size(), info.ModTime()}
+	})
+	if err != nil {
+		return err
+	}
+	var remove []string
+	for path, old := range v.docs {
+		if now, ok := files[path]; ok && now.size == old.size && now.modified.Equal(old.modified) {
+			delete(files, path)
+		} else {
+			remove = append(remove, path)
+		}
+	}
+	if len(files) == 0 && len(remove) == 0 {
+		return nil
+	}
+	tx, err := v.db.BeginImmediate()
+	if err != nil {
+		return err
+	}
+	defer tx.End(&err)
+	del, _, err := v.db.Prepare("DELETE FROM docs WHERE rowid = ?")
+	if err != nil {
+		return err
+	}
+	defer del.Close()
+	for _, path := range remove {
+		if err = del.BindInt64(1, v.docs[path].id); err != nil {
+			return err
+		}
+		if err = del.Exec(); err != nil {
+			return err
+		}
+		delete(v.docs, path)
+	}
+	ins, _, err := v.db.Prepare("INSERT INTO docs(path,title,description,filename,headings,body) VALUES(?,?,?,?,?,?)")
+	if err != nil {
+		return err
+	}
+	defer ins.Close()
+	analyzer := &query{cache: map[string]string{}}
+	for name, st := range files {
+		f, skip, e := w.Scan(name)
+		if e != nil {
+			continue
+		}
+		doc := document{stamp: st, kind: f.Kind, skipped: skip}
+		var title, desc string
+		var body, heads strings.Builder
+		if f.Kind == corpus.Text && !skip {
+			p := page.Parse(name, f.Text)
+			doc.page = p
+			title, desc = p.Title, p.Description
+			for _, line := range p.Lines[p.Header.Lines:] {
+				out := &body
+				if strings.HasPrefix(line, "##") {
+					out = &heads
+				}
+				out.WriteString(line)
+				out.WriteByte('\n')
+			}
+		}
+		for i, value := range []string{name, title, desc, pathWords(name), heads.String(), body.String()} {
+			if i != 0 {
+				value = analyzer.normalize(value)
+			}
+			if err = ins.BindText(i+1, value); err != nil {
+				return err
+			}
+		}
+		if err = ins.Exec(); err != nil {
+			return err
+		}
+		doc.id = v.db.LastInsertRowID()
+		v.docs[name] = doc
+	}
+	return nil
+}
+
+// FTS5 bm25 returns smaller scores for stronger matches. Quote each stem
+// separately so a query cannot introduce operators into the MATCH expression.
+func (v *view) ranked(terms []string) ([]string, error) {
+	if len(terms) == 0 {
+		return nil, nil
+	}
+	stm, _, err := v.db.Prepare(`SELECT path FROM docs WHERE docs MATCH ?
+ ORDER BY bm25(docs,0,8,4,4,2,1), path`)
+	if err != nil {
+		return nil, err
+	}
+	defer stm.Close()
+	if err = stm.BindText(1, "\""+strings.Join(terms, "\" OR \"")+"\""); err != nil {
+		return nil, err
+	}
+	var names []string
+	for stm.Step() {
+		names = append(names, stm.ColumnText(0))
+	}
+	return names, stm.Err()
+}
