@@ -21,6 +21,7 @@ jobs:
       - run: go test -race ./...
       - run: python3 -m pip install PyYAML
       - run: python3 scripts/test_distribution.py
+      - run: python3 scripts/test_jtbd.py
       - run: python3 scripts/prepare_search.py runs/hexlet
       - run: docker build -t llm-wiki-mcp:check .
       - run: python3 scripts/smoke_image.py llm-wiki-mcp:check runs/hexlet

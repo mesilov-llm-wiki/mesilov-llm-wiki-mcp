@@ -1,0 +1,207 @@
+"""Offline checks for the paired JTBD runner. A fake `claude` replaces the model."""
+import json
+import os
+import pathlib
+import shutil
+import subprocess
+import sys
+import tempfile
+import textwrap
+import unittest
+
+import yaml
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+import jtbd  # noqa: E402
+
+LABEL = "🔍 okf-scan: 🛑 frequency устарела с 2026-12-10T00:00:00Z"
+
+# The fake agent replays a scripted transcript from FAKE_EVENTS and may
+# touch the wiki when FAKE_WRITE names a file inside the working directory.
+FAKE = textwrap.dedent("""\
+    #!/usr/bin/env python3
+    import json, os, pathlib, sys
+    if os.environ.get("FAKE_WRITE"):
+        pathlib.Path(os.environ["FAKE_WRITE"]).write_text("changed")
+    pathlib.Path(os.environ["FAKE_ARGS"]).write_text(json.dumps(sys.argv[1:]))
+    for event in json.loads(os.environ["FAKE_EVENTS"]):
+        print(json.dumps(event))
+""")
+
+
+def tool(name, args, result, tid="t1"):
+    return [
+        {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": tid, "name": name, "input": args}]}},
+        {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": tid, "content": result}]}},
+    ]
+
+
+def transcript(answer, *calls, model="claude-test"):
+    events = [{"type": "system", "subtype": "init", "model": model, "claude_code_version": "9.9",
+               "tools": ["mcp__wiki__wiki_read"], "skills": []}]
+    for c in calls:
+        events += c
+    events.append({"type": "assistant", "message": {"content": [{"type": "text", "text": answer}]}})
+    events.append({"type": "result", "subtype": "success", "is_error": False, "result": answer,
+                   "num_turns": 2, "total_cost_usd": 0.01, "duration_ms": 5})
+    return events
+
+
+class ParseTest(unittest.TestCase):
+    def test_calls_answer_and_pages(self):
+        events = transcript(
+            "Ответ",
+            tool("mcp__wiki__wiki_read", {"paths": ["/knowledge/a.md", "raw/s/README.md"]}, [{"type": "text", "text": "x"}]),
+            tool("mcp__wiki__wiki_read", {"path": "knowledge/b.md"}, "y", "t2"),
+            tool("mcp__wiki__wiki_search", {"query": "a"}, "z", "t3"),
+        )
+        t = jtbd.parse(events)
+        self.assertEqual(t.answer, "Ответ")
+        self.assertEqual(t.model, "claude-test")
+        self.assertEqual([c["tool"] for c in t.calls], ["mcp__wiki__wiki_read", "mcp__wiki__wiki_read", "mcp__wiki__wiki_search"])
+        self.assertEqual(jtbd.opened(t, "mcp", pathlib.Path("/w")), {"knowledge/a.md", "raw/s/README.md", "knowledge/b.md"})
+
+    def test_local_pages(self):
+        events = transcript(
+            "A",
+            tool("Read", {"file_path": "/w/knowledge/a.md"}, "x"),
+            tool("Read", {"file_path": "/elsewhere/b.md"}, "x", "t2"),
+            tool("Bash", {"command": "bin/wiki/okf-scan knowledge/c.md"}, LABEL, "t3"),
+        )
+        self.assertEqual(jtbd.opened(jtbd.parse(events), "local", pathlib.Path("/w")), {"knowledge/a.md"})
+
+    def test_okf_block(self):
+        block = LABEL + "\n\n```text\nfrequency: stale\n```"
+        outputs = ["# Page\n\n" + block + "\n\nrest"]
+        self.assertEqual(jtbd.okf_block("Ответ.\n\n" + block + "\n\nКонец", outputs), "verbatim")
+        self.assertEqual(jtbd.okf_block("Ответ.\n\n" + LABEL.replace("2026", "2025"), outputs), "modified")
+        self.assertEqual(jtbd.okf_block("Ответ.\n\n" + block + "\n\n" + block, outputs), "repeated")
+        self.assertEqual(jtbd.okf_block("Ответ без ярлыка", outputs), "absent")
+
+    def test_foreign_tools(self):
+        events = transcript("A", tool("Read", {"file_path": "/w/x"}, "x"), tool("mcp__wiki__wiki_search", {"query": "q"}, "z", "t2"))
+        t = jtbd.parse(events)
+        self.assertEqual(jtbd.foreign(t, "mcp"), ["Read"])
+        denied = tool("Bash", {"command": "mktemp -d"}, "x", "t4")
+        denied[1]["message"]["content"][0]["is_error"] = True
+        events = transcript("A", tool("Bash", {"command": "cat knowledge/a.md"}, "x"), tool("WebFetch", {"url": "u"}, "x", "t2"),
+                            tool("Bash", {"command": "curl -s https://example.com"}, "x", "t3"), denied)
+        self.assertEqual(jtbd.foreign(jtbd.parse(events), "local"),
+                         ["WebFetch", "Bash (network): curl -s https://example.com", "Bash (failed or denied): mktemp -d"])
+
+    def test_bash_reads_count_as_opened(self):
+        events = transcript("A", tool("Bash", {"command": "cd /w; cat knowledge/a.md raw/s/README.md | head"}, "x"))
+        self.assertEqual(jtbd.opened(jtbd.parse(events), "local", pathlib.Path("/w")), {"knowledge/a.md", "raw/s/README.md"})
+
+    def test_saved_and_structured_outputs(self):
+        big = tool("Bash", {"command": "bin/wiki/okf-scan knowledge/a.md"}, "Output too large, saved to /x")
+        big[1]["tool_use_result"] = {"stdout": "text\n" + LABEL + "\n----", "stderr": ""}
+        numbered = tool("Read", {"file_path": "/x"}, "168\tline\n169\t" + LABEL + "\n170\t----", "t2")
+        structured = tool("mcp__wiki__wiki_read", {"path": "knowledge/a.md"},
+                          json.dumps({"okf_scan": {"label": LABEL.replace("frequency", "other")}}, ensure_ascii=False), "t3")
+        structured[1]["tool_use_result"] = {"content": structured[1]["message"]["content"][0]["content"]}
+        t = jtbd.parse(transcript("A", big, numbered, structured))
+        outputs = [c["output"] for c in t.calls]
+        self.assertEqual(jtbd.okf_block("Ответ\n\n" + LABEL, outputs[:1]), "verbatim")
+        self.assertEqual(jtbd.okf_block("Ответ\n\n" + LABEL, outputs[1:2]), "verbatim")
+        self.assertEqual(jtbd.okf_block("Ответ\n\n" + LABEL.replace("frequency", "other"), outputs[2:]), "verbatim")
+
+
+class AttemptTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.fake = self.tmp / "claude"
+        self.fake.write_text(FAKE)
+        self.fake.chmod(0o755)
+        self.wiki = self.tmp / "work" / "hexlet-smm-bible"
+        shutil.copytree(ROOT / "testdata/wiki", self.wiki)
+        self.case = {"id": "J17-01", "job": "J17", "question": "Можно ли?", "now": "2026-12-19T12:00:00Z",
+                     "expected": {"pages": ["knowledge/a.md"], "sources": ["raw/s/README.md"]}}
+        self.args_file = self.tmp / "args.json"
+
+    def attempt(self, mode, events, write=None):
+        env = {"FAKE_EVENTS": json.dumps(events), "FAKE_ARGS": str(self.args_file)}
+        if write:
+            env["FAKE_WRITE"] = str(write)
+        out = self.tmp / "runs" / mode
+        cfg = jtbd.Config(claude=str(self.fake), model="test-model", binary=pathlib.Path("/bin/true"),
+                          versions={"mcp_commit": "abc"}, groups={"J17": "4. Актуальность и доверие"},
+                          timeout=60, gaps=False)
+        old = dict(os.environ)
+        os.environ.update(env)
+        try:
+            return jtbd.attempt(cfg, self.case, mode, 1, self.wiki, out), json.loads(self.args_file.read_text())
+        finally:
+            os.environ.clear()
+            os.environ.update(old)
+
+    def test_mcp_attempt_records_result(self):
+        block = LABEL
+        events = transcript("Нет.\n\n" + block + "\n",
+                            tool("mcp__wiki__wiki_read", {"paths": ["knowledge/a.md"]}, [{"type": "text", "text": block}]))
+        result, argv = self.attempt("mcp", events)
+        self.assertIn("--strict-mcp-config", argv)
+        self.assertEqual(argv[argv.index("--tools") + 1], "")
+        self.assertEqual(argv[argv.index("--model") + 1], "test-model")
+        self.assertEqual(argv[argv.index("-p") + 1], "Можно ли?")
+        saved = yaml.safe_load((self.tmp / "runs/mcp/result.yaml").read_text())
+        self.assertEqual(saved, result)
+        self.assertEqual(saved["group"], "4. Актуальность и доверие")
+        self.assertTrue(saved["checks"]["wiki_unchanged"])
+        self.assertEqual(saved["checks"]["okf_block"], "verbatim")
+        self.assertEqual(saved["checks"]["pages_missing"], [])
+        self.assertEqual(saved["checks"]["sources_missing"], ["raw/s/README.md"])
+        self.assertEqual(saved["checks"]["foreign_tools"], [])
+        self.assertIsNone(saved["verdict"])
+        self.assertEqual((self.tmp / "runs/mcp/answer.md").read_text(), "Нет.\n\n" + block + "\n")
+        config = json.loads((self.tmp / "runs/mcp/mcp.json").read_text())
+        self.assertIn(str(self.wiki), config["mcpServers"]["wiki"]["args"])
+
+    def test_local_attempt_detects_changed_wiki(self):
+        result, argv = self.attempt("local", transcript("A"), write=self.wiki / "knowledge" / "new.md")
+        self.assertFalse(result["checks"]["wiki_unchanged"])
+        self.assertNotIn("--mcp-config", argv)
+        self.assertIn("Bash(bin/wiki/okf-scan:*)", argv[argv.index("--allowedTools") + 1])
+
+    def test_installed_skill_is_not_wiki_content(self):
+        (self.wiki / ".claude").mkdir()
+        before = jtbd.checksums(self.wiki)
+        (self.wiki / ".claude" / "x").write_text("y")
+        self.assertEqual(before, jtbd.checksums(self.wiki))
+
+
+class ReportTest(unittest.TestCase):
+    def write(self, root, case, mode, attempt, verdict, critical=False, group="1. Получение знаний"):
+        d = root / case / f"{mode}-{attempt}"
+        d.mkdir(parents=True)
+        (d / "result.yaml").write_text(yaml.safe_dump({
+            "case": case, "job": case[:3], "group": group, "mode": mode, "attempt": attempt,
+            "verdict": verdict, "critical": critical, "violated": [], "notes": "",
+            "checks": {"wiki_unchanged": True, "okf_block": "absent", "pages_missing": [], "sources_missing": [], "foreign_tools": []},
+        }, allow_unicode=True))
+
+    def test_summary(self):
+        root = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root)
+        self.write(root, "J01-01", "local", 1, "pass")
+        self.write(root, "J01-01", "mcp", 1, "fail", critical=True)
+        self.write(root, "J01-01", "mcp", 2, "pass")
+        self.write(root, "J17-01", "local", 1, "pass", group="4. Актуальность и доверие")
+        self.write(root, "J17-01", "mcp", 1, None, group="4. Актуальность и доверие")
+        s = jtbd.summarize(jtbd.load_results(root))
+        self.assertEqual(s["modes"]["local"]["first"], (2, 2))
+        self.assertEqual(s["modes"]["mcp"]["first"], (0, 1))
+        self.assertEqual(s["modes"]["mcp"]["groups"]["1. Получение знаний"], (0, 1))
+        self.assertEqual(s["pending"], ["J17-01 mcp-1"])
+        self.assertEqual(s["repeats_needed"], [("J01-01", "mcp", 3)])
+        self.assertEqual(s["blocking"], ["J01-01 mcp-1"])
+        self.assertEqual(s["discrepancies"], ["J01-01: local pass, mcp fail"])
+        text = jtbd.render(s)
+        self.assertIn("| mcp | 0/1 |", text)
+        self.assertIn("J01-01 mcp-2: pass", text)
+
+
+if __name__ == "__main__":
+    unittest.main()
