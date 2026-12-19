@@ -55,7 +55,7 @@ func (w *Wiki) check() error {
 		return errors.New("missing knowledge directory")
 	}
 	f, err := w.Read("index.md")
-	invalid := errors.New("enable OKF 0.3 in root index.md frontmatter")
+	invalid := errors.New("enable OKF 0.3 in root index.md frontmatter with okf_version: \"0.3\"")
 	if err != nil || f.Kind != Text {
 		return invalid
 	}
@@ -72,7 +72,7 @@ func (w *Wiki) check() error {
 		return invalid
 	}
 	if meta.Version.Value != "0.3" {
-		return fmt.Errorf("unsupported OKF version %q in index.md, expected 0.3", meta.Version.Value)
+		return fmt.Errorf("unsupported OKF version %q in root index.md, expected okf_version: \"0.3\"", meta.Version.Value)
 	}
 	return nil
 }
