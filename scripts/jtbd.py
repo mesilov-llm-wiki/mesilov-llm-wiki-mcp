@@ -47,6 +47,7 @@ class Config:
     groups: dict
     timeout: int
     gaps: bool
+    env: dict = dataclasses.field(default_factory=dict)
 
 
 @dataclasses.dataclass
@@ -246,6 +247,7 @@ def attempt(cfg, case, mode, n, wiki, out):
     with open(out / "transcript.jsonl", "wb") as stdout, open(out / "stderr.txt", "wb") as stderr:
         try:
             subprocess.run(argv(cfg, case, mode, wiki, out), cwd=cwd, stdin=subprocess.DEVNULL,
+                           env={**os.environ, **cfg.env},
                            stdout=stdout, stderr=stderr, timeout=cfg.timeout, check=False)
         except subprocess.TimeoutExpired:
             error = f"timeout after {cfg.timeout} s"
@@ -284,6 +286,26 @@ def attempt(cfg, case, mode, n, wiki, out):
         result["gaps"] = [json.loads(l) for l in log.read_text().splitlines() if l.strip()] if log.exists() else []
     (out / "result.yaml").write_text(yaml.safe_dump(result, allow_unicode=True, sort_keys=False, width=100))
     return result
+
+
+# Claude Code talks to any Anthropic-compatible endpoint. The token goes to
+# the session process only and never into results.
+PROVIDERS = {"zai": ("https://api.z.ai/api/anthropic", "GLM_API_KEY")}
+
+
+def provider(name, env_file, environ):
+    """Environment for the session and the base URL to record."""
+    if name == "anthropic":
+        return {}, ""
+    url, key = PROVIDERS[name]
+    token = environ.get(key)
+    if not token and env_file.exists():
+        for line in env_file.read_text().splitlines():
+            if line.startswith(f"{key}="):
+                token = line.split("=", 1)[1].strip().strip("'\"")
+    if not token:
+        sys.exit(f"{key} is not set and not found in {env_file}")
+    return {"ANTHROPIC_BASE_URL": url, "ANTHROPIC_AUTH_TOKEN": token}, url
 
 
 def load_results(run):
@@ -408,7 +430,9 @@ def run(args):
                        env={**os.environ, "CGO_ENABLED": "0"})
     skill_commit = git(skill, "rev-parse", args.skill_commit)
     fixture = yaml.safe_load((tests / "fixtures/hexlet-smm-bible.yaml").read_text())
+    env, base_url = provider(args.provider, args.env_file.expanduser(), os.environ)
     versions = {
+        "provider": args.provider, "base_url": base_url,
         "mcp_commit": git(ROOT, "rev-parse", "HEAD"),
         "mcp_dirty": bool(git(ROOT, "status", "--porcelain")),
         "policy": (ROOT / "internal/server/reading-policy.source").read_text().strip(),
@@ -429,7 +453,7 @@ def run(args):
         kit.mkdir()
         tarfile.open(fileobj=io.BytesIO(data)).extractall(kit, filter="data")
     cfg = Config(claude=args.claude, model=args.model, binary=binary, versions=versions,
-                 groups=groups_from(tests), timeout=args.timeout, gaps=args.gaps)
+                 groups=groups_from(tests), timeout=args.timeout, gaps=args.gaps, env=env)
 
     def one(case_id, mode, n):
         out = run_dir / case_id / f"{mode}-{n}"
@@ -476,6 +500,10 @@ def main():
     r.add_argument("--timeout", type=int, default=1200, help="seconds per session")
     r.add_argument("--gaps", action="store_true", help="enable report_gap in MCP mode (task 8.4)")
     r.add_argument("--claude", default="claude")
+    r.add_argument("--provider", choices=["anthropic", *PROVIDERS], default="anthropic",
+                   help="zai runs Claude Code on z.ai GLM models through its Anthropic-compatible endpoint")
+    r.add_argument("--env-file", type=pathlib.Path, default=pathlib.Path("~/.hermes/.env"),
+                   help="where to find the provider key (GLM_API_KEY) when it is not in the environment")
     r.add_argument("--tests", type=pathlib.Path, default=ROOT.parent / "llm-wiki-tests")
     r.add_argument("--skill", type=pathlib.Path, default=ROOT.parent / "llm-wiki-skill")
     r.add_argument("--skill-commit", default="HEAD")

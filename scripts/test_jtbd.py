@@ -25,6 +25,7 @@ FAKE = textwrap.dedent("""\
     if os.environ.get("FAKE_WRITE"):
         pathlib.Path(os.environ["FAKE_WRITE"]).write_text("changed")
     pathlib.Path(os.environ["FAKE_ARGS"]).write_text(json.dumps(sys.argv[1:]))
+    pathlib.Path(os.environ["FAKE_ARGS"] + ".env").write_text(json.dumps({k: os.environ.get(k) for k in ("ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN")}))
     for event in json.loads(os.environ["FAKE_EVENTS"]):
         print(json.dumps(event))
 """)
@@ -121,14 +122,14 @@ class AttemptTest(unittest.TestCase):
                      "expected": {"pages": ["knowledge/a.md"], "sources": ["raw/s/README.md"]}}
         self.args_file = self.tmp / "args.json"
 
-    def attempt(self, mode, events, write=None):
+    def attempt(self, mode, events, write=None, session_env=None):
         env = {"FAKE_EVENTS": json.dumps(events), "FAKE_ARGS": str(self.args_file)}
         if write:
             env["FAKE_WRITE"] = str(write)
         out = self.tmp / "runs" / mode
         cfg = jtbd.Config(claude=str(self.fake), model="test-model", binary=pathlib.Path("/bin/true"),
                           versions={"mcp_commit": "abc"}, groups={"J17": "4. Актуальность и доверие"},
-                          timeout=60, gaps=False)
+                          timeout=60, gaps=False, env=session_env or {})
         old = dict(os.environ)
         os.environ.update(env)
         try:
@@ -164,6 +165,22 @@ class AttemptTest(unittest.TestCase):
         self.assertFalse(result["checks"]["wiki_unchanged"])
         self.assertNotIn("--mcp-config", argv)
         self.assertIn("Bash(bin/wiki/okf-scan:*)", argv[argv.index("--allowedTools") + 1])
+
+    def test_provider_env_reaches_only_the_session(self):
+        env_file = self.tmp / "hermes.env"
+        env_file.write_text("# comment\nGLM_BASE_URL=https://example\nGLM_API_KEY=secret-key\n")
+        env, url = jtbd.provider("zai", env_file, {})
+        self.assertEqual(url, "https://api.z.ai/api/anthropic")
+        self.assertEqual(env, {"ANTHROPIC_BASE_URL": url, "ANTHROPIC_AUTH_TOKEN": "secret-key"})
+        self.assertEqual(jtbd.provider("zai", env_file, {"GLM_API_KEY": "from-env"})[0]["ANTHROPIC_AUTH_TOKEN"], "from-env")
+        self.assertEqual(jtbd.provider("anthropic", env_file, {}), ({}, ""))
+        with self.assertRaises(SystemExit):
+            jtbd.provider("zai", self.tmp / "missing.env", {})
+        result, _ = self.attempt("mcp", transcript("A"), session_env=env)
+        seen = json.loads(pathlib.Path(str(self.args_file) + ".env").read_text())
+        self.assertEqual(seen["ANTHROPIC_AUTH_TOKEN"], "secret-key")
+        self.assertNotIn("secret-key", (self.tmp / "runs/mcp/result.yaml").read_text())
+        self.assertNotIn("ANTHROPIC_AUTH_TOKEN", os.environ)
 
     def test_installed_skill_is_not_wiki_content(self):
         (self.wiki / ".claude").mkdir()

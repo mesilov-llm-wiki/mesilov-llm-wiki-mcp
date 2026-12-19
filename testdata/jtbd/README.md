@@ -29,6 +29,14 @@ python3 scripts/jtbd.py run --run 2026-12-19 --model claude-opus-5-5 --cases J17
 python3 scripts/jtbd.py report --run 2026-12-19
 ```
 
+С `--provider zai` Claude Code работает на моделях GLM через совместимый
+с Anthropic адрес `https://api.z.ai/api/anthropic`, например
+`--provider zai --model glm-5.4`. Ключ берётся из `GLM_API_KEY` в окружении
+или в `--env-file` (по умолчанию `~/.hermes/.env`) и передаётся только
+процессу `claude`. В результаты попадают провайдер и адрес, но не ключ.
+Поле `cost_usd` — оценка Claude Code по ценам Anthropic, для z.ai она
+не означает расходов.
+
 Для каждой попытки скрипт готовит новую копию через `suite.py prepare`.
 В локальном режиме он ставит навык из `--skill-commit` с `--agent claude`.
 Агенту передаётся только вопрос, веб-поиск и загрузка страниц запрещены.
