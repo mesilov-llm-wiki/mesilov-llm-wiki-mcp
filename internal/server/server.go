@@ -155,6 +155,9 @@ func (s *service) invoke(c *call, schema *jsonschema.Resolved, data json.RawMess
 		}
 	}
 	if err := schema.Validate(in); err != nil {
+		if scope, ok := in["scope"]; ok && c.stats["tool"] == "wiki_search" && scope != "knowledge" && scope != "raw" && scope != "all" {
+			return c.fail("invalid_arguments", "Expected scope to be knowledge, raw or all.")
+		}
 		if _, ok := in["include_status"]; ok {
 			return c.fail("invalid_arguments", "Expected include_status to be a boolean and no extra arguments")
 		}

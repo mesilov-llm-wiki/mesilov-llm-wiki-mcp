@@ -231,7 +231,8 @@ func TestManualAndSummary(t *testing.T) {
 	for i, v := range []string{"---\nstatus: stable\nstale_after: later\n---", "---\nstatus: draft\nstale_after: 2026-12-19T12:00:00Z\n---", "---\nstatus: deprecated\n---", "---\nstatus: archived\n---", "---\ntype: article\n---", "plain", "---\ntitle: [\n---"} {
 		testwiki.Write(t, dir, fmt.Sprintf("knowledge/%d.md", i), v)
 	}
-	testwiki.Write(t, dir, "skills/wiki-query/references/reading-policy.md", "override")
+	testwiki.Write(t, dir, ".agents/skills/wiki-query/references/reading-policy.md", "override")
+	testwiki.Write(t, dir, ".agents/skills/wiki-query/SKILL.md", "override")
 	c := connect(t, dir, io.Discard, nil)
 	manual := c.InitializeResult().Instructions
 	if !strings.Contains(manual, "Team wiki internal") || strings.Contains(manual, "override") {
@@ -282,6 +283,67 @@ func TestOverviewReadCount(t *testing.T) {
 		})
 		if r.IsError || (reads > 0) != status {
 			t.Fatal(status, reads)
+		}
+	}
+}
+
+func TestSearchScopeError(t *testing.T) {
+	c := connect(t, testwiki.Copy(t), io.Discard, nil)
+	b := body(invokeTool(t, c, "wiki_search", args{"scope": "everything", "query": "x"}, nil, true))
+	for _, scope := range []string{"knowledge", "raw", "all"} {
+		if !strings.Contains(b, scope) {
+			t.Errorf("missing %s: %s", scope, b)
+		}
+	}
+}
+
+func TestReadGoldenOverMCP(t *testing.T) {
+	root := testwiki.Copy(t)
+	load := func(suffix string) []byte {
+		data, err := os.ReadFile("../../testdata/golden/okf-scan/baseline." + suffix)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+	var files map[string]string
+	if e := json.Unmarshal(load("input.json"), &files); e != nil {
+		t.Fatal(e)
+	}
+	for path, value := range files {
+		testwiki.Write(t, root, path, value)
+	}
+	c := connect(t, root, io.Discard, nil)
+	r := invokeTool(t, c, "wiki_read", args{"path": "knowledge/content/frequency.md"}, nil, false)
+	if len(r.Content) != 2 || r.Content[0].(*mcp.TextContent).Text != string(load("md")) {
+		t.Fatal("assessment changed on the wire")
+	}
+	var want args
+	if err := json.Unmarshal(load("json"), &want); err != nil {
+		t.Fatal(err)
+	}
+	expected, _ := json.Marshal(want)
+	got, err := json.Marshal(r.StructuredContent.(args)["okf_scan"])
+	if err != nil || !bytes.Equal(got, expected) {
+		t.Fatal("scan JSON changed on the wire", err)
+	}
+}
+func TestInvalidRuntimeDoesNotBreakTransport(t *testing.T) {
+	root := testwiki.Copy(t)
+	testwiki.Write(t, root, "knowledge/nonjson.md", "---\ntype: article\nruntime: {1: .nan}\n---\nbody")
+	c := connect(t, root, io.Discard, nil)
+	r := invokeTool(t, c, "wiki_read", args{"path": "knowledge/nonjson.md"}, nil, false)
+	if !strings.Contains(body(r), "body") {
+		t.Error("body lost")
+	}
+}
+
+func TestAdjacentFootnotesInHexlet(t *testing.T) {
+	c := connect(t, testwiki.Copy(t), io.Discard, nil)
+	out := body(invokeTool(t, c, "wiki_read", args{"path": testwiki.Article, "offset": 117, "limit": 1}, nil, false))
+	for _, part := range []string{"Line 117 [^report-template]", testwiki.Source, "Line 117 [^report-xlsx]", "report.xlsx (binary)"} {
+		if !strings.Contains(out, part) {
+			t.Errorf("missing %s", part)
 		}
 	}
 }

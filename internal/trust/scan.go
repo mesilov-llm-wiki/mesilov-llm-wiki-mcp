@@ -2,6 +2,7 @@
 package trust
 
 import (
+	"encoding/json"
 	"fmt"
 	"path"
 	"slices"
@@ -137,6 +138,13 @@ func describe(w *corpus.Wiki, p *page.Page, now time.Time) Concept {
 		Runtime: m["runtime"], Status: p.Status, Current: p.Status == "stable" || p.Status == "draft",
 		Superseded: nullable(page.Field(m, "superseded_by")), Trust: "unverified", Generated: nullable(generated),
 		Until: nullable(page.Field(m, "stale_after")), Stale: p.Stale(now)}
+	// YAML allows non-finite numbers and non-string map keys. The raw page
+	// retains them, but they cannot be transported as JSON metadata.
+	if c.Runtime != nil {
+		if _, err := json.Marshal(c.Runtime); err != nil {
+			c.Runtime = nil
+		}
+	}
 	if c.Title == "" {
 		c.Title = strings.NewReplacer("-", " ", "_", " ").Replace(path.Base(c.ID))
 	}

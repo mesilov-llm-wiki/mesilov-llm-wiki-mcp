@@ -27,7 +27,8 @@ var (
 	external   = regexp.MustCompile(`^(?:[a-zA-Z][a-zA-Z0-9+.-]*:|//)`)
 	inline     = regexp.MustCompile("`+[^`]*`+")
 	definition = regexp.MustCompile(`^\s{0,3}\[([^\]]+)\]:\s*<?([^ >\t]+)`)
-	marker     = regexp.MustCompile(`(!?)\[[^\]]*\](?:\((<[^>]+>|(?:[^()\s]|\([^()]*\))+)(?:\s+"[^"]*")?\)|\[([^\]]+)\])|\[\^([^\]\s]+)\]`)
+	// Match a footnote before [label][ref] so [^a][^b] yields two sources.
+	marker = regexp.MustCompile(`\[\^([^\]\s]+)\]|(!?)\[[^\]]*\](?:\((<[^>]+>|(?:[^()\s]|\([^()]*\))+)(?:\s+"[^"]*")?\)|\[([^\]]+)\])`)
 )
 
 func Resolve(from, raw string) string {
@@ -158,7 +159,7 @@ func (p *Page) references(w *corpus.Wiki, first, last int, filter string) Refere
 				}
 				return s[pos[2*n]:pos[2*n+1]]
 			}
-			if id := group(4); id != "" {
+			if id := group(1); id != "" {
 				if filter != "" {
 					continue
 				}
@@ -177,12 +178,12 @@ func (p *Page) references(w *corpus.Wiki, first, last int, filter string) Refere
 				continue
 			}
 			role := "Markdown"
-			if group(1) != "" {
+			if group(2) != "" {
 				role = "image"
 			}
-			raw := strings.Trim(group(2), "<>")
-			if group(3) != "" {
-				raw = refs[strings.ToLower(group(3))]
+			raw := strings.Trim(group(3), "<>")
+			if group(4) != "" {
+				raw = refs[strings.ToLower(group(4))]
 			}
 			link(raw, role, false)
 		}
