@@ -1,0 +1,3 @@
+{
+  "knowledge/content/content-plan-and-production.md": "---\ntype: Page\ntitle: Контент-план и производство\ndescription: Как составить контент-план, описать карточку материала, провести его через состояния производства и согласование и улучшать план по итогам периода.\nsources:\n  - id: production\n    resource: /raw/2026-11-30-smm-bible-6786b39/docs/content/production.md\n  - id: content-plan-template\n    resource: /raw/2026-11-30-smm-bible-6786b39/docs/templates/content-plan.md\n  - id: content-plan-xlsx\n    resource: /raw/2026-11-30-smm-bible-6786b39/docs/public/downloads/content-plan.xlsx\n  - id: glossary\n    resource: /raw/2026-11-30-smm-bible-6786b39/docs/glossary.md\ngenerated:\n  by: agent:wiki-ingest\n  at: 2026-11-30T07:55:43Z\nstatus: draft\n---\n"
+}

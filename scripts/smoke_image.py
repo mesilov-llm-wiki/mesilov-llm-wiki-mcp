@@ -1,0 +1,108 @@
+"""Check a local Docker image on the pinned Hexlet snapshot and a second wiki."""
+from contextlib import contextmanager
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+from urllib.request import Request, urlopen
+
+
+def docker(*args):
+    return subprocess.check_output(["docker", *args], text=True, timeout=60).strip()
+
+
+def snapshot(root):
+    return {p.relative_to(root): hashlib.sha256(p.read_bytes()).digest()
+            for p in root.rglob("*") if p.is_file()}
+
+
+@contextmanager
+def serve(image, root, logs=None):
+    mounts = ["-v", f"{root}:/wiki:ro"]
+    args = ["--wiki", "/wiki", "--addr", "0.0.0.0:8080"]
+    if logs:
+        mounts += ["-v", f"{logs}:/logs"]
+        args += ["--report-gaps", "--gap-log", "/logs/gaps.jsonl"]
+    cid = docker("run", "-d", "--read-only", "--user", f"{os.getuid()}:{os.getgid()}",
+                 "-p", "127.0.0.1::8080", *mounts, image, *args)
+    try:
+        base = "http://" + docker("port", cid, "8080/tcp")
+        for _ in range(50):
+            try:
+                with urlopen(base + "/healthz", timeout=2) as response:
+                    assert response.status == 200
+                break
+            except OSError:
+                time.sleep(0.1)
+        else:
+            raise RuntimeError(docker("logs", cid))
+        yield base
+    finally:
+        docker("rm", "-f", cid)
+
+
+def rpc(url, method, **params):
+    body = {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}
+    req = Request(url + "/mcp", json.dumps(body).encode(), headers={
+        "Content-Type": "application/json", "Accept": "application/json, text/event-stream",
+        "MCP-Protocol-Version": "2025-11-25",
+    })
+    with urlopen(req, timeout=10) as response:
+        result = json.load(response)["result"]
+    assert not result.get("isError"), result
+    return result
+
+
+def check_layer(image, work):
+    cid = docker("create", image)
+    try:
+        archive = work / "root.tar"
+        docker("export", "-o", archive, cid)
+        with tarfile.open(archive) as tar:
+            files = {f.name for f in tar if f.isfile()}
+        # docker export also includes the runtime's console and network files.
+        files -= {".dockerenv", "dev/console", "etc/hosts", "etc/hostname", "etc/resolv.conf"}
+        assert files == {"llm-wiki-mcp"}, files
+    finally:
+        docker("rm", cid)
+
+
+def check(image, root, work):
+    check_layer(image, work)
+    missing = subprocess.run(["docker", "run", "--rm", image, "--wiki", "/wiki"],
+                             capture_output=True, timeout=20)
+    assert missing.returncode == 1 and b"cannot open wiki" in missing.stderr, missing
+    before = snapshot(root)
+    with serve(image, root) as url:
+        tools = rpc(url, "tools/list")["tools"]
+        assert {t["name"] for t in tools} == {"wiki_overview", "wiki_read", "wiki_search"}
+        overview = rpc(url, "tools/call", name="wiki_overview", arguments={})
+        assert (root / "knowledge/index.md").read_text() in overview["content"][0]["text"]
+        page = rpc(url, "tools/call", name="wiki_read",
+                   arguments={"path": "knowledge/analytics/results-review.md"})
+        assert page["structuredContent"]["okf_scan"]["pages"]
+    assert snapshot(root) == before
+    other = work / "other"
+    logs = work / "logs"
+    logs.mkdir()
+    (other / "knowledge").mkdir(parents=True)
+    (other / "index.md").write_text('---\nokf_version: "0.3"\n---\n# Other wiki\n')
+    before = snapshot(other)
+    with serve(image, other, logs) as url:
+        overview = rpc(url, "tools/call", name="wiki_overview", arguments={})
+        assert "# Other wiki" in overview["content"][0]["text"]
+        rpc(url, "tools/call", name="report_gap",
+            arguments={"question": "Missing topic", "reason": "not_found"})
+    assert snapshot(other) == before
+    assert json.loads((logs / "gaps.jsonl").read_text())["reason"] == "not_found"
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory() as tmp:
+        check(sys.argv[1], Path(sys.argv[2]).resolve(strict=True), Path(tmp))
+    print("Image, startup, MCP, read-only mounts and gap storage OK")

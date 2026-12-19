@@ -1,0 +1,284 @@
+// Package corpus exposes the public part of one wiki snapshot for a single call.
+package corpus
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"mime"
+	"os"
+	"path"
+	"path/filepath"
+	"slices"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/mesilov-llm-wiki/mesilov-llm-wiki-mcp/internal/frontmatter"
+	"go.yaml.in/yaml/v3"
+)
+
+const (
+	Text      = "text"
+	Binary    = "binary"
+	Directory = "directory"
+	ScanLimit = 2 << 20
+)
+
+var ErrNotFound = errors.New("not found")
+
+type Wiki struct{ root *os.Root }
+
+type File struct {
+	Path, Kind, MIME, Text string
+	Size                   int64
+}
+
+func Open(dir string) (*Wiki, error) {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, fmt.Errorf("cannot open wiki: %w", err)
+	}
+	w := &Wiki{root}
+	if err = w.check(); err != nil {
+		root.Close()
+		return nil, err
+	}
+	return w, nil
+}
+
+func (w *Wiki) Close() error { return w.root.Close() }
+
+// RootInfo identifies the directory pinned by Open even if its symlink moves.
+func (w *Wiki) RootInfo() (fs.FileInfo, error) { return w.root.Stat(".") }
+
+func (w *Wiki) check() error {
+	if info, err := w.stat("knowledge"); err != nil || !info.IsDir() {
+		return errors.New("missing knowledge directory")
+	}
+	f, err := w.Read("index.md")
+	invalid := errors.New("enable OKF 0.3 in root index.md frontmatter with okf_version: \"0.3\"")
+	if err != nil || f.Kind != Text {
+		return invalid
+	}
+	h := frontmatter.Parse(f.Text)
+	if h.Err != nil || h.Lines == 0 {
+		return invalid
+	}
+	// Keep the scalar spelling: decoding into a float would also accept 0.30.
+	var meta struct {
+		Version yaml.Node `yaml:"okf_version"`
+	}
+	header := strings.SplitN(f.Text, "\n", h.Lines+1)
+	if yaml.Unmarshal([]byte(strings.Join(header[1:h.Lines-1], "\n")), &meta) != nil || meta.Version.Kind != yaml.ScalarNode {
+		return invalid
+	}
+	if meta.Version.Value != "0.3" {
+		return fmt.Errorf("unsupported OKF version %q in root index.md, expected okf_version: \"0.3\"", meta.Version.Value)
+	}
+	return nil
+}
+
+// Normalize accepts wiki paths, not host paths. Do not clean away traversal.
+func Normalize(name string) (string, error) {
+	if strings.ContainsAny(name, "\\:\x00") {
+		return "", ErrNotFound
+	}
+	name = strings.Trim(name, "/")
+	if name == "" {
+		return ".", nil
+	}
+	for part := range strings.SplitSeq(name, "/") {
+		if strings.HasPrefix(part, ".") {
+			return "", ErrNotFound
+		}
+	}
+	name = path.Clean(name)
+	base, _, _ := strings.Cut(name, "/")
+	if name != "index.md" && base != "knowledge" && base != "raw" {
+		return "", ErrNotFound
+	}
+	return name, nil
+}
+
+func (w *Wiki) stat(name string) (fs.FileInfo, error) {
+	// Lstat each component: even links pointing back inside the root are private.
+	var info fs.FileInfo
+	for i := 0; ; {
+		j := strings.IndexByte(name[i:], '/')
+		end := len(name)
+		if j >= 0 {
+			end = i + j
+		}
+		var err error
+		info, err = w.root.Lstat(filepath.FromSlash(name[:end]))
+		if err != nil || (!info.IsDir() && !info.Mode().IsRegular()) {
+			return nil, ErrNotFound
+		}
+		if j < 0 {
+			break
+		}
+		i = end + 1
+	}
+	if (name == "index.md" && info.IsDir()) || ((name == "knowledge" || name == "raw") && !info.IsDir()) {
+		return nil, ErrNotFound
+	}
+	return info, nil
+}
+
+func (w *Wiki) Read(p string) (File, error)    { return w.read(p, -1) }
+func (w *Wiki) Inspect(p string) (File, error) { return w.read(p, 0) }
+
+func (w *Wiki) read(p string, limit int64) (File, error) {
+	n, err := Normalize(p)
+	if err != nil {
+		return File{}, err
+	}
+	info, err := w.stat(n)
+	if err != nil {
+		return File{}, err
+	}
+	f := File{Path: n, Size: info.Size(), Kind: Directory}
+	if info.IsDir() {
+		return f, nil
+	}
+	fd, err := w.root.Open(filepath.FromSlash(n))
+	if err != nil {
+		return File{}, ErrNotFound
+	}
+	defer fd.Close()
+	preview := limit >= 0 && f.Size > limit
+	var r io.Reader = fd
+	if preview {
+		r = io.LimitReader(fd, 8192+utf8.UTFMax)
+	}
+	b, err := io.ReadAll(r)
+	if err != nil {
+		return File{}, err
+	}
+	if preview && len(b) > 8192 {
+		end := 8192
+		for end < len(b) && !utf8.RuneStart(b[end]) {
+			end++
+		}
+		b = b[:end]
+	}
+	if utf8.Valid(b) && !bytes.Contains(b, []byte{0}) {
+		f.Kind = Text
+		if !preview {
+			f.Text = string(b)
+		}
+	} else {
+		f.Kind = Binary
+		f.MIME = mime.TypeByExtension(path.Ext(n))
+		if f.MIME == "" {
+			f.MIME = "application/octet-stream"
+		}
+	}
+	return f, nil
+}
+
+func (w *Wiki) entries(dir string) ([]string, error) {
+	info, err := w.stat(dir)
+	if err != nil || !info.IsDir() {
+		return nil, ErrNotFound
+	}
+	file, err := w.root.Open(filepath.FromSlash(dir))
+	if err != nil {
+		return nil, ErrNotFound
+	}
+	defer file.Close()
+	names, err := file.Readdirnames(-1)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, name := range names {
+		p, err := Normalize(path.Join(dir, name))
+		if err == nil {
+			out = append(out, p)
+		}
+	}
+	slices.Sort(out)
+	return out, nil
+}
+
+func (w *Wiki) List(p string) ([]File, error) {
+	n, err := Normalize(p)
+	if err != nil {
+		return nil, err
+	}
+	names, err := w.entries(n)
+	if err != nil {
+		return nil, err
+	}
+	var out []File
+	for _, name := range names {
+		if f, err := w.Inspect(name); err == nil {
+			out = append(out, f)
+		}
+	}
+	return out, nil
+}
+
+// Files walks metadata only. Large files can be skipped before opening them.
+func (w *Wiki) Files(scope string) ([]string, error) {
+	var files []string
+	err := w.WalkFiles(scope, func(name string, _ fs.FileInfo) {
+		files = append(files, name)
+	})
+	if err != nil {
+		return nil, err
+	}
+	slices.Sort(files)
+	return files, nil
+}
+
+// WalkFiles visits visible files with the metadata already checked by the walk.
+func (w *Wiki) WalkFiles(scope string, visit func(string, fs.FileInfo)) error {
+	var walk func(string) error
+	walk = func(dir string) error {
+		names, err := w.entries(dir)
+		if err != nil {
+			return err
+		}
+		for _, n := range names {
+			info, err := w.stat(n)
+			if err != nil {
+				continue
+			}
+			if info.IsDir() {
+				if err := walk(n); err != nil {
+					return err
+				}
+			} else {
+				visit(n, info)
+			}
+		}
+		return nil
+	}
+	if scope == "knowledge" || scope == "all" {
+		index, err := w.stat("index.md")
+		if err != nil {
+			return err
+		}
+		visit("index.md", index)
+		if err := walk("knowledge"); err != nil {
+			return err
+		}
+	}
+	if scope == "raw" || scope == "all" {
+		if _, err := w.stat("raw"); err == nil {
+			if err := walk("raw"); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (w *Wiki) Scan(p string) (f File, skipped bool, err error) {
+	f, err = w.read(p, ScanLimit)
+	return f, f.Kind == Text && f.Size > ScanLimit, err
+}
