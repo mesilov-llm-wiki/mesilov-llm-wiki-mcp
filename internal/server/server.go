@@ -20,6 +20,12 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
+// readingPolicy is the shared policy for local wiki-query and this server.
+// reading-policy.source records where the copy comes from.
+//
+//go:embed reading-policy.md
+var readingPolicy string
+
 //go:embed instructions.md
 var instructions string
 
@@ -68,7 +74,7 @@ func New(o Options) *mcp.Server {
 		o.Searcher = &search.Index{}
 	}
 	title := strings.TrimSpace(o.Name + " " + o.Description)
-	s := &service{Options: o, manual: title + "\n\n" + instructions, log: slog.New(slog.NewJSONHandler(o.Logs, nil))}
+	s := &service{Options: o, manual: title + "\n\n" + readingPolicy + "\n" + instructions, log: slog.New(slog.NewJSONHandler(o.Logs, nil))}
 	if o.Gaps != nil {
 		s.manual += "\n" + gapInstructions
 	}

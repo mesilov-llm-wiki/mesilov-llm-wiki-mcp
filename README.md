@@ -186,26 +186,32 @@ mcp_servers:
 
 ## Политика чтения и приёмка
 
-В этой ветке встроена временная памятка. Приёмка зависит от
-[общей политики чтения](https://github.com/mesilov-llm-wiki/llm-wiki-skill/issues/61).
-В `llm-wiki-skill` на коммите `8f4226ffb8cd1d351da53ffed3a11ec9c33d8f46`
-доступен эталонный сканер, но файл политики ещё отсутствует.
+Памятка для модели состоит из политики чтения `internal/server/reading-policy.md`
+и указаний по работе через сервер `internal/server/instructions.md`. Оба
+файла встраиваются в бинарник через `go:embed`. Сервер не читает правила
+из обслуживаемой вики, в том числе из `.agents/skills/`.
 
-После решения задачи сохраните полный SHA источника в
-`internal/server/reading-policy.sha`. Получите точный текст из Git,
-встройте копию `reading-policy.md` через `go:embed` перед дополнением MCP
-и удалите дублирующие правила временной памятки. При каждом обновлении
-сверяйте байты до пересборки. В примере `POLICY_SHA` задаётся из файла
-с проверенным SHA коммита навыка.
+Общий файл политики в `llm-wiki-skill` ещё не опубликован
+([llm-wiki-skill#61](https://github.com/mesilov-llm-wiki/llm-wiki-skill/issues/61)).
+Поэтому `v0.1.0` встраивает собственную редакцию по списку правил из этой
+задачи. Файл `internal/server/reading-policy.source` указывает
+`origin: local` и ссылку на задачу. Переход на файл навыка запланирован
+на `v0.2.0` ([#2](https://github.com/mesilov-llm-wiki/mesilov-llm-wiki-mcp/issues/2)).
+
+Для перехода скопируйте файл из проверенного коммита навыка и запишите
+источник. Перед каждой пересборкой сверяйте байты:
 
 ```sh
-POLICY_SHA=$(cat internal/server/reading-policy.sha)
-git -C ../llm-wiki-skill show "$POLICY_SHA:skills/wiki-query/references/reading-policy.md" > runs/original-policy.md
-cmp runs/original-policy.md internal/server/reading-policy.md
+POLICY_SHA=<полный SHA коммита llm-wiki-skill>
+git -C ../llm-wiki-skill show "$POLICY_SHA:skills/wiki-query/references/reading-policy.md" > internal/server/reading-policy.md
+printf 'origin: skills/wiki-query/references/reading-policy.md\ncommit: %s\n' "$POLICY_SHA" > internal/server/reading-policy.source
+git -C ../llm-wiki-skill show "$POLICY_SHA:skills/wiki-query/references/reading-policy.md" | cmp - internal/server/reading-policy.md
+go test ./internal/server
 ```
 
-Сервер не читает правила из обслуживаемой вики. После замены политики
-повторите [парную приёмку J01–J32](testdata/jtbd/README.md).
+Тесты проверяют формат отметки, отсутствие имён инструментов и команд
+в политике и её место в памятке. После замены политики повторите
+[парную приёмку J01–J32](testdata/jtbd/README.md).
 
 ## Проверка совместимости
 
