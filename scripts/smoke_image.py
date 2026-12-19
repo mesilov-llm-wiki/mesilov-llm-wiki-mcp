@@ -65,8 +65,8 @@ def check_layer(image, work):
         docker("export", "-o", archive, cid)
         with tarfile.open(archive) as tar:
             files = {f.name for f in tar if f.isfile()}
-        # Docker supplies these network files at container creation.
-        files -= {".dockerenv", "etc/hosts", "etc/hostname", "etc/resolv.conf"}
+        # docker export also includes the runtime's console and network files.
+        files -= {".dockerenv", "dev/console", "etc/hosts", "etc/hostname", "etc/resolv.conf"}
         assert files == {"llm-wiki-mcp"}, files
     finally:
         docker("rm", cid)
