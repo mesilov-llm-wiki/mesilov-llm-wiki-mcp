@@ -102,7 +102,12 @@ func (p *Page) Warnings(w *corpus.Wiki, now time.Time) string {
 		tags = append(tags, label)
 	}
 	if p.Stale(now) {
-		tags = append(tags, "stale since "+Field(p.Fields, "stale_after"))
+		raw := Field(p.Fields, "stale_after")
+		if _, ok := Date(raw); !ok {
+			tags = append(tags, "stale (invalid stale_after)")
+		} else {
+			tags = append(tags, "stale since "+raw)
+		}
 	}
 	if len(tags) == 0 {
 		return ""

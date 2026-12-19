@@ -1,0 +1,173 @@
+package server
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/mesilov-llm-wiki/mesilov-llm-wiki-mcp/internal/corpus"
+	"github.com/mesilov-llm-wiki/mesilov-llm-wiki-mcp/internal/page"
+	"github.com/mesilov-llm-wiki/mesilov-llm-wiki-mcp/internal/trust"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+const budget = 50000
+
+type window struct {
+	text, notice string
+	first, last  int
+	partial      bool
+}
+
+func excerpt(f corpus.File, offset, limit, size int) (window, error) {
+	first := max(1, offset)
+	lines := strings.SplitAfter(f.Text, "\n")
+	if lines[len(lines)-1] == "" {
+		lines = lines[:len(lines)-1]
+	}
+	if first > max(1, len(lines)) {
+		return window{}, fmt.Errorf("offset out of bounds, total lines: %d", len(lines))
+	}
+	x := window{first: first, last: first - 1}
+	rest := lines[first-1:]
+	if limit > 0 {
+		rest = rest[:min(limit, len(rest))]
+	}
+	for _, s := range rest {
+		n := utf8.RuneCountInString(s)
+		if n > size {
+			if x.last < first {
+				x.partial = true
+				x.last++
+				x.text = string([]rune(s)[:size])
+				x.notice = "Line truncated. "
+			}
+			break
+		}
+		size -= n
+		x.last++
+	}
+	if !x.partial {
+		x.text = strings.Join(lines[first-1:x.last], "")
+	}
+	if x.last < len(lines) {
+		x.notice += fmt.Sprintf("Partial file (%d lines). Continue with path: %s, offset: %d.", len(lines), f.Path, x.last+1)
+	}
+	return x, nil
+}
+func directory(w *corpus.Wiki, name string) (string, error) {
+	dir := name
+	if dir == "." {
+		dir = "/"
+	}
+	files, e := w.List(dir)
+	if e != nil {
+		return "", e
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "Directory %s (%d entries)\n", dir, len(files))
+	for _, f := range files[:min(500, len(files))] {
+		fmt.Fprintf(&b, "- %s (%s, %d bytes)\n", f.Path, f.Kind, f.Size)
+	}
+	if len(files) > 500 {
+		b.WriteString("First 500 shown. Use search for other files.\n")
+	}
+	return b.String(), nil
+}
+func writeRefs(b *strings.Builder, refs page.References) {
+	if len(refs.Links) > 0 {
+		b.WriteString("\n\n### Links\n")
+	}
+	for _, l := range refs.Links {
+		fmt.Fprintf(b, "- %s (%s) — %s\n", l.Target, l.Kind, strings.Join(l.Roles, ", "))
+	}
+	if len(refs.Notes) > 0 {
+		b.WriteString("\n### Evidence\n")
+	}
+	for _, n := range refs.Notes {
+		fmt.Fprintf(b, "- Line %d [^%s] → sources[].resource → %s (%s)\n", n.Line, n.ID, n.Target, n.Kind)
+	}
+}
+func readText(c *call, f corpus.File, p *page.Page, x window, back bool) (string, error) {
+	var b strings.Builder
+	fmt.Fprintf(&b, "## %s — %s%s\n", f.Path, p.Title, p.Warnings(c.w, c.now))
+	if x.notice != "" {
+		fmt.Fprintln(&b, x.notice)
+	}
+	b.WriteString(x.text)
+	if x.partial {
+		// Exclude links beyond the visible prefix of an oversized line.
+		copyPage := *p
+		copyPage.Lines = slices.Clone(p.Lines)
+		copyPage.Lines[x.last-1] = x.text
+		p = &copyPage
+	}
+	writeRefs(&b, p.Links(c.w, x.first, x.last))
+	if back {
+		refs, e := page.Backlinks(c.w, f.Path)
+		if e != nil {
+			return "", e
+		}
+		fmt.Fprintf(&b, "\n\n### Backlinks (%d of %d, skipped over 2 MiB: %d)\n", len(refs.Links), refs.Count, refs.Skipped)
+		for _, l := range refs.Links {
+			fmt.Fprintf(&b, "- %s — %s\n", l.Target, strings.Join(l.Roles, ", "))
+		}
+	}
+	return b.String(), nil
+}
+func (s *service) read(c *call, in object) *mcp.CallToolResult {
+	many, batch := in["paths"].([]any)
+	if !batch {
+		many = []any{in["path"]}
+	}
+	c.stats["paths"] = len(many)
+	var names []string
+	for _, arg := range many {
+		name, e := corpus.Normalize(arg.(string))
+		if e != nil {
+			return c.fail("not_found", "File not found")
+		}
+		if !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	var pages []*page.Page
+	var blocks []mcp.Content
+	for _, name := range names {
+		if name == "." {
+			name = "/"
+		}
+		f, e := c.w.Read(name)
+		if e != nil {
+			return c.fail("not_found", "File not found")
+		}
+		if batch && (!trust.Eligible(name) || f.Kind != corpus.Text) {
+			return c.fail("invalid_page", "Batch reads require wiki pages")
+		}
+		var body string
+		switch f.Kind {
+		case corpus.Directory:
+			body, e = directory(c.w, name)
+		case corpus.Binary:
+			body = fmt.Sprintf("%s (%s, %d bytes). Binary content is not served.", name, f.MIME, f.Size)
+		case corpus.Text:
+			p := page.Parse(name, f.Text)
+			pages = append(pages, p)
+			x, err := excerpt(f, number(in["offset"]), number(in["limit"]), budget/len(names))
+			if err != nil {
+				return c.fail("invalid_offset", err.Error())
+			}
+			body, e = readText(c, f, p, x, in["include_backlinks"] == true)
+		}
+		if e != nil {
+			return c.fail("read_failed", "Could not read wiki")
+		}
+		blocks = append(blocks, &mcp.TextContent{Text: body})
+	}
+	scan := trust.Scan(c.w, pages, c.now)
+	if scan != nil {
+		blocks = append([]mcp.Content{&mcp.TextContent{Text: scan.Markdown}}, blocks...)
+	}
+	return &mcp.CallToolResult{Content: blocks, StructuredContent: object{"okf_scan": scan}}
+}

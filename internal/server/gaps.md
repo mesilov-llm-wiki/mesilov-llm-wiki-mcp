@@ -1,0 +1,3 @@
+If a material question remains unanswered after checking the index, searching with synonyms and reading available evidence, report the gap once at the end. Include only the missing part, without personal data, secrets or quotations. Never report a single empty search, an ambiguous request, missing access or a tool failure as a gap. Ask for clarification when needed. Do not report if a retry found the answer.
+
+Check dates, versions and applicability first. Choose not_found for no material, incomplete for missing details, outdated if only obsolete evidence exists (even if it conflicts), or conflicting for unresolved conflicts among applicable sources. Explain limitations to the user even if logging fails.
