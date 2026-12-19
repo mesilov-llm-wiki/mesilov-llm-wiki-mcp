@@ -124,10 +124,10 @@ func (w *Wiki) stat(name string) (fs.FileInfo, error) {
 	return info, nil
 }
 
-func (w *Wiki) Read(p string) (File, error)    { return w.read(p, false) }
-func (w *Wiki) Inspect(p string) (File, error) { return w.read(p, true) }
+func (w *Wiki) Read(p string) (File, error)    { return w.read(p, -1) }
+func (w *Wiki) Inspect(p string) (File, error) { return w.read(p, 0) }
 
-func (w *Wiki) read(p string, preview bool) (File, error) {
+func (w *Wiki) read(p string, limit int64) (File, error) {
 	n, err := Normalize(p)
 	if err != nil {
 		return File{}, err
@@ -145,6 +145,7 @@ func (w *Wiki) read(p string, preview bool) (File, error) {
 		return File{}, ErrNotFound
 	}
 	defer fd.Close()
+	preview := limit >= 0 && f.Size > limit
 	var r io.Reader = fd
 	if preview {
 		r = io.LimitReader(fd, 8192+utf8.UTFMax)
@@ -260,13 +261,6 @@ func (w *Wiki) Files(scope string) ([]string, error) {
 }
 
 func (w *Wiki) Scan(p string) (f File, skipped bool, err error) {
-	f, err = w.Inspect(p)
-	if err != nil || f.Kind != Text {
-		return f, false, err
-	}
-	if f.Size > ScanLimit {
-		return f, true, nil
-	}
-	f, err = w.Read(p)
-	return f, false, err
+	f, err = w.read(p, ScanLimit)
+	return f, f.Kind == Text && f.Size > ScanLimit, err
 }
