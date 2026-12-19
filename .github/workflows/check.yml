@@ -1,0 +1,30 @@
+name: Check MCP
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - run: go vet ./...
+      - run: go test -race ./...
+      - run: python3 -m pip install PyYAML
+      - run: python3 scripts/test_distribution.py
+      - run: python3 scripts/test_jtbd.py
+      - run: python3 scripts/prepare_search.py runs/hexlet
+      - run: docker build -t llm-wiki-mcp:check .
+      - run: python3 scripts/smoke_image.py llm-wiki-mcp:check runs/hexlet
+      - name: Require 48 of 60 search cases before publication
+        if: startsWith(github.ref, 'refs/tags/')
+        run: GOLDEN_WIKI_ROOT="$PWD/runs/hexlet" go test -count=1 -run '^TestGolden$' ./internal/search

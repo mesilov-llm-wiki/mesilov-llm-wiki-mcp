@@ -1,0 +1,63 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"os"
+	"time"
+
+	"github.com/mesilov-llm-wiki/mesilov-llm-wiki-mcp/internal/config"
+	"github.com/mesilov-llm-wiki/mesilov-llm-wiki-mcp/internal/corpus"
+	"github.com/mesilov-llm-wiki/mesilov-llm-wiki-mcp/internal/search"
+	"github.com/mesilov-llm-wiki/mesilov-llm-wiki-mcp/internal/server"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+func main() {
+	if err := run(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}
+
+func run() error {
+	cfg, err := config.Parse(os.Args[1:], os.Getenv)
+	if err != nil {
+		return err
+	}
+	index := &search.Index{}
+	defer index.Close()
+	opts := server.Options{Root: cfg.Root, Name: cfg.Name, Description: cfg.Description, Logs: os.Stderr, Searcher: index}
+	gaps, err := cfg.OpenGaps()
+	if err != nil {
+		return fmt.Errorf("cannot open gap log: %w", err)
+	}
+	if gaps != nil {
+		defer gaps.Close()
+		opts.Gaps = gaps
+	}
+	srv := server.New(opts)
+	if cfg.Transport == "stdio" {
+		return srv.Run(context.Background(), &mcp.StdioTransport{})
+	}
+	h := &http.Server{Addr: cfg.Addr, Handler: handler(cfg, srv), ReadHeaderTimeout: 10 * time.Second}
+	return h.ListenAndServe()
+}
+
+func handler(cfg config.Config, srv *mcp.Server) http.Handler {
+	mux := http.NewServeMux()
+	mux.Handle("/mcp", mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv }, &mcp.StreamableHTTPOptions{
+		Stateless: true, JSONResponse: true, DisableLocalhostProtection: cfg.AllowAnyHost,
+	}))
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
+		wiki, err := corpus.Open(cfg.Root)
+		if err != nil {
+			http.Error(w, "wiki unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		wiki.Close()
+		w.WriteHeader(http.StatusOK)
+	})
+	return mux
+}

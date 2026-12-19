@@ -1,0 +1,7 @@
+/llm-wiki-mcp
+/llm-wiki-mcp.exe
+/dist/
+/runs/
+*.test
+/coverage.out
+__pycache__/
