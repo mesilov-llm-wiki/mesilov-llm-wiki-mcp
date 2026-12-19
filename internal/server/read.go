@@ -169,5 +169,11 @@ func (s *service) read(c *call, in object) *mcp.CallToolResult {
 	if scan != nil {
 		blocks = append([]mcp.Content{&mcp.TextContent{Text: scan.Markdown}}, blocks...)
 	}
-	return &mcp.CallToolResult{Content: blocks, StructuredContent: object{"okf_scan": scan}}
+	// Clients may give the model only structuredContent when outputSchema is
+	// declared (Claude Code does), so it repeats every text block in order.
+	texts := make([]string, len(blocks))
+	for i, block := range blocks {
+		texts[i] = block.(*mcp.TextContent).Text
+	}
+	return &mcp.CallToolResult{Content: blocks, StructuredContent: object{"okf_scan": scan, "content": texts}}
 }
