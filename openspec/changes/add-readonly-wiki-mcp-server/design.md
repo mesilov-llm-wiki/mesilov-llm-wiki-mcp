@@ -546,9 +546,9 @@ frontmatter, включая служебные файлы, и страницы �
 
 Решение заказчика — реализовать расчёт и форматирование на Go.
 Общие сценарии чтения и эталоны `okf-scan` берём из
-[llm-wiki-tests](https://github.com/mesilov-llm-wiki/llm-wiki-tests/tree/46b24c3f304703f2606a3b280cf3ebf6722a6438).
+[llm-wiki-tests](https://github.com/mesilov-llm-wiki/llm-wiki-tests/tree/e670e019747b25d0c79822488e071ec8e7487f5b).
 В MCP храним локальную копию входных файлов и результатов для тестов Go
-с указанием SHA набора. При обновлении используем [14 примеров](https://github.com/mesilov-llm-wiki/llm-wiki-tests/tree/46b24c3f304703f2606a3b280cf3ebf6722a6438/golden/okf-scan)
+с указанием SHA набора. При обновлении используем [14 примеров](https://github.com/mesilov-llm-wiki/llm-wiki-tests/tree/e670e019747b25d0c79822488e071ec8e7487f5b/golden/okf-scan)
 и применяем изменения из `patches/` только к временным копиям снимка
 Hexlet. Время оценки берём из `cases.yaml`. Тесты Go работают
 автономно. В рабочем процессе сервер не запускает Python, не загружает
@@ -613,7 +613,7 @@ Hexlet. Время оценки берём из `cases.yaml`. Тесты Go ра
 ### Вики для тестов
 
 Общий корпус для JTBD, поиска и проверки `okf-scan` — снимок Hexlet
-из [описания в llm-wiki-tests](https://github.com/mesilov-llm-wiki/llm-wiki-tests/blob/46b24c3f304703f2606a3b280cf3ebf6722a6438/fixtures/hexlet-smm-bible.yaml).
+из [описания в llm-wiki-tests](https://github.com/mesilov-llm-wiki/llm-wiki-tests/blob/e670e019747b25d0c79822488e071ec8e7487f5b/fixtures/hexlet-smm-bible.yaml).
 Храним версию корпуса отдельно от версии тестов. Подготовка извлекает
 из Git только `index.md`, `knowledge/` и `raw/`. Исходную вики не меняем.
 
@@ -663,7 +663,7 @@ Hexlet. Время оценки берём из `cases.yaml`. Тесты Go ра
 
 Для сравнения сохраняем упорядоченные пути основной выдачи по ID вопросов.
 Для поиска, JTBD и `okf-scan` используем один коммит `llm-wiki-tests`.
-[Набор из 60 вопросов](https://github.com/mesilov-llm-wiki/llm-wiki-tests/blob/46b24c3f304703f2606a3b280cf3ebf6722a6438/golden/search/hexlet-smm-bible.yaml)
+[Набор из 60 вопросов](https://github.com/mesilov-llm-wiki/llm-wiki-tests/blob/e670e019747b25d0c79822488e071ec8e7487f5b/golden/search/hexlet-smm-bible.yaml)
 совпадает с локальной копией в MCP.
 Команда `scripts/suite.py score runs/results.json --previous runs/previous.json`
 в `llm-wiki-tests` оценивает обе выдачи по одним критериям. Показываем
