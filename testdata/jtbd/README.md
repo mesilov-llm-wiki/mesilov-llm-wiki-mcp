@@ -1,13 +1,14 @@
 # Общие проверки чтения llm-wiki
 
-[Каталог J01–J32](https://github.com/mesilov-llm-wiki/llm-wiki-tests/blob/67f0f29d83c876c08f516b3219784456dd6342a6/jtbd/README.md)
+[Каталог J01–J32](https://github.com/mesilov-llm-wiki/llm-wiki-tests/blob/46b24c3f304703f2606a3b280cf3ebf6722a6438/jtbd/README.md)
 и вопросы с критериями хранятся в `llm-wiki-tests`.
-Для этой версии MCP закреплён коммит `67f0f29d83c876c08f516b3219784456dd6342a6`.
+Для этой версии MCP закреплён коммит `46b24c3f304703f2606a3b280cf3ebf6722a6438`.
 
-- [Снимок Hexlet и версия сканера](https://github.com/mesilov-llm-wiki/llm-wiki-tests/blob/67f0f29d83c876c08f516b3219784456dd6342a6/fixtures/hexlet-smm-bible.yaml)
-- [Подготовка копий и порядок парного прогона](https://github.com/mesilov-llm-wiki/llm-wiki-tests/blob/67f0f29d83c876c08f516b3219784456dd6342a6/README.md)
-- [Пример проверки устаревшей страницы](https://github.com/mesilov-llm-wiki/llm-wiki-tests/blob/67f0f29d83c876c08f516b3219784456dd6342a6/jtbd/J17-01.yaml)
-- [Шаблон отчёта](https://github.com/mesilov-llm-wiki/llm-wiki-tests/blob/67f0f29d83c876c08f516b3219784456dd6342a6/jtbd/report.md)
+- [60 вопросов для регрессионной проверки поиска](https://github.com/mesilov-llm-wiki/llm-wiki-tests/blob/46b24c3f304703f2606a3b280cf3ebf6722a6438/golden/search/hexlet-smm-bible.yaml)
+- [Снимок Hexlet и версия сканера](https://github.com/mesilov-llm-wiki/llm-wiki-tests/blob/46b24c3f304703f2606a3b280cf3ebf6722a6438/fixtures/hexlet-smm-bible.yaml)
+- [Подготовка копий и порядок парного прогона](https://github.com/mesilov-llm-wiki/llm-wiki-tests/blob/46b24c3f304703f2606a3b280cf3ebf6722a6438/README.md)
+- [Пример проверки устаревшей страницы](https://github.com/mesilov-llm-wiki/llm-wiki-tests/blob/46b24c3f304703f2606a3b280cf3ebf6722a6438/jtbd/J17-01.yaml)
+- [Шаблон отчёта](https://github.com/mesilov-llm-wiki/llm-wiki-tests/blob/46b24c3f304703f2606a3b280cf3ebf6722a6438/jtbd/report.md)
 
 Обновляйте сценарии в общем репозитории. При смене версии сверяйте
 [локальные вопросы поиска](../golden/hexlet-smm-bible.yaml) и
