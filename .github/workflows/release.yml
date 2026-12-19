@@ -1,0 +1,62 @@
+name: Release MCP
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    uses: ./.github/workflows/check.yml
+
+  release:
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      packages: write
+    env:
+      IMAGE: ghcr.io/mesilov-llm-wiki/mcp
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v6
+      - name: Validate version
+        run: bash scripts/release-tags.sh "$TAG" > "$RUNNER_TEMP/tags"
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Build native binaries
+        run: |
+          bash scripts/build-binaries.sh "${TAG#v}"
+          printf '%s\n' llm-wiki-mcp-{darwin-amd64,darwin-arm64,linux-amd64,linux-arm64,windows-amd64.exe} > "$RUNNER_TEMP/assets"
+          find dist -type f -printf '%f\n' | sort | diff -u "$RUNNER_TEMP/assets" -
+      - uses: docker/setup-buildx-action@v3
+      - name: Sign in to GHCR
+        env:
+          TOKEN: ${{ github.token }}
+        run: echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - name: Publish image and verify platform manifests
+        shell: bash
+        run: |
+          tags=()
+          while read -r tag; do
+            tags+=(-t "$IMAGE:$tag")
+          done < "$RUNNER_TEMP/tags"
+          docker buildx build --platform linux/amd64,linux/arm64 --push \
+            --build-arg "VERSION=${TAG#v}" "${tags[@]}" .
+          docker buildx imagetools inspect --raw "$IMAGE:${TAG#v}" > "$RUNNER_TEMP/index"
+          jq -e '[.manifests[].platform | select(.os=="linux") | .architecture] | sort == ["amd64","arm64"]' "$RUNNER_TEMP/index"
+          if [[ "$TAG" != *-* ]]; then
+            docker buildx imagetools inspect --raw "$IMAGE:latest" | cmp "$RUNNER_TEMP/index" -
+          fi
+      - name: Publish native binaries and verify attachments
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          flags=()
+          if [[ "$TAG" == *-* ]]; then flags+=(--prerelease); fi
+          gh release create "$TAG" --verify-tag --generate-notes "${flags[@]}" dist/*
+          gh release view "$TAG" --json assets --jq '.assets[].name' | sort | diff -u "$RUNNER_TEMP/assets" -

@@ -47,6 +47,68 @@ mcp-inspector --cli --method tools/list --transport http http://127.0.0.1:8080/m
 вернёт 200 без перезапуска. Для обновлений переключайте ссылку на корень
 между готовыми снимками. При правке файлов на месте возможна смесь версий.
 
+## Запуск без Go
+
+Публикация появится после ручной приёмки. В [GitHub Releases](https://github.com/mesilov-llm-wiki/mesilov-llm-wiki-mcp/releases)
+выберите файл под свою платформу.
+
+| ОС | amd64 | arm64 |
+|---|---|---|
+| Linux | `llm-wiki-mcp-linux-amd64` | `llm-wiki-mcp-linux-arm64` |
+| macOS | `llm-wiki-mcp-darwin-amd64` | `llm-wiki-mcp-darwin-arm64` |
+| Windows | `llm-wiki-mcp-windows-amd64.exe` | — |
+
+Пример для Linux amd64 с подготовленной копией Hexlet
+
+```sh
+chmod +x ./llm-wiki-mcp-linux-amd64
+./llm-wiki-mcp-linux-amd64 --wiki "$PWD/runs/hexlet"
+```
+
+Для Windows используйте `.\llm-wiki-mcp-windows-amd64.exe --wiki C:\wiki`.
+До публикации можно собрать все пять файлов в `dist/` командой
+`bash scripts/build-binaries.sh`.
+
+### Docker
+
+Общий образ рассчитан на Linux amd64 и arm64. После публикации
+первого стабильного выпуска можно загрузить `latest` или фиксированную версию.
+
+```sh
+docker pull ghcr.io/mesilov-llm-wiki/mcp:latest
+docker pull ghcr.io/mesilov-llm-wiki/mcp:0.1.0
+docker run --rm -p 127.0.0.1:8080:8080 \
+  -v "$PWD/runs/hexlet:/wiki:ro" \
+  ghcr.io/mesilov-llm-wiki/mcp:0.1.0 --wiki /wiki --addr 0.0.0.0:8080
+```
+
+При включении журнала дайте процессу право записи в отдельный каталог.
+
+```sh
+mkdir -p runs/logs
+docker run --rm --user "$(id -u):$(id -g)" -p 127.0.0.1:8080:8080 \
+  -v "$PWD/runs/hexlet:/wiki:ro" -v "$PWD/runs/logs:/logs" \
+  ghcr.io/mesilov-llm-wiki/mcp:0.1.0 --wiki /wiki --addr 0.0.0.0:8080 \
+  --report-gaps --gap-log /logs/gaps.jsonl
+```
+
+Контейнер слушает все интерфейсы внутри своей сети. Порт хоста привязан
+к loopback. Учитывайте доступ других контейнеров в этой сети.
+
+Локальная проверка до выпуска использует непубликуемый образ и две
+разные вики. Нужны Docker, Python 3 и подготовленный снимок.
+
+```sh
+docker build -t llm-wiki-mcp:check .
+python3 scripts/smoke_image.py llm-wiki-mcp:check runs/hexlet
+```
+
+Отправка ветки запускает проверки без публикации. Только отправка
+тега версии после ручной приёмки запускает выпуск. Для `v0.1.0` образ
+получит теги `0.1.0` и `latest`. Для `v0.2.0-rc.1` он получит только
+`0.2.0-rc.1`. Используйте версии без метаданных `+build`, чтобы версия
+после удаления `v` была допустимым тегом Docker.
+
 ## Что вызвать
 
 | Инструмент | Пример аргументов | Что проверить |

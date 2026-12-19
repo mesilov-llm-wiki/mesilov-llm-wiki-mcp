@@ -31,6 +31,9 @@ var readSchema []byte
 
 const questionKey = "io.github.mesilov-llm-wiki/question-id"
 
+// Version is set from the Git tag by the distribution build.
+var Version = "dev"
+
 var validID = regexp.MustCompile(`^[A-Za-z0-9._-]{1,128}$`)
 
 type Options struct {
@@ -69,7 +72,7 @@ func New(o Options) *mcp.Server {
 	if o.Gaps != nil {
 		s.manual += "\n" + gapInstructions
 	}
-	srv := mcp.NewServer(&mcp.Implementation{Name: "llm-wiki-mcp", Version: "0.1.0"}, &mcp.ServerOptions{Instructions: s.manual})
+	srv := mcp.NewServer(&mcp.Implementation{Name: "llm-wiki-mcp", Version: Version}, &mcp.ServerOptions{Instructions: s.manual})
 	add := func(name, desc, input string, h handler) {
 		var schema jsonschema.Schema
 		if err := json.Unmarshal([]byte(input), &schema); err != nil {
