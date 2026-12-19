@@ -118,3 +118,28 @@ func (r *Result) hints(w *corpus.Wiki, q *query, text string) {
 	})
 	flush()
 }
+
+// glossaryNames maps each page named by an entry's **Контекст:** link to the
+// entry's H2 headword. A headword is the canonical name of what the page
+// describes, so it is indexed with the weight of a page title. _Avoid_ names
+// are left out: the glossary rules allow them to name other concepts.
+func glossaryNames(text string) map[string]string {
+	out := map[string]string{}
+	title := ""
+	page.Prose(strings.Split(text, "\n"), func(_ int, s string) {
+		s = strings.TrimSpace(s)
+		switch {
+		case strings.HasPrefix(s, "## "):
+			title = strings.TrimSpace(s[3:])
+		case strings.HasPrefix(s, "# "):
+			title = ""
+		case title != "" && strings.HasPrefix(s, "**Контекст:**"):
+			if m := contextLink.FindStringSubmatch(s); m != nil {
+				if target := page.Resolve(glossary, m[1]); target != "" {
+					out[target] += title + "\n"
+				}
+			}
+		}
+	})
+	return out
+}

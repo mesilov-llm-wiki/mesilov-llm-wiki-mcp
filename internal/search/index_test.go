@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -231,4 +232,52 @@ func tree(t *testing.T, dir string) string {
 		t.Fatal(err)
 	}
 	return b.String()
+}
+func TestGlossaryNames(t *testing.T) {
+	dir := t.TempDir()
+	stamp := time.Unix(1700000000, 0)
+	testwiki.Write(t, dir, "index.md", "---\nokf_version: 0.3\n---")
+	testwiki.Write(t, dir, "knowledge/a.md", "# Материалы за подписку\n\nТекст.\n")
+	testwiki.Write(t, dir, "knowledge/b.md", "# Другое\n\nТекст.\n")
+	glossaryEntry := func(target string) {
+		testwiki.Write(t, dir, glossary, "# Глоссарий\n\n## Лид-магнит\n\nМатериал за контакт.\n\n_Avoid_: магнитик — жаргон\n\n**Контекст:** [Статья]("+target+")\n")
+		if e := os.Chtimes(filepath.Join(dir, glossary), stamp, stamp); e != nil {
+			t.Fatal(e)
+		}
+		stamp = stamp.Add(time.Hour)
+	}
+	glossaryEntry("a.md")
+	idx := newIndex(t)
+	expect := func(query, scope string, want ...string) {
+		t.Helper()
+		w, e := corpus.Open(dir)
+		if e != nil {
+			t.Fatal(e)
+		}
+		defer w.Close()
+		r, e := idx.Search(w, query, scope, 10, time.Now())
+		if e != nil {
+			t.Fatal(e)
+		}
+		var got []string
+		for _, h := range r.Hits {
+			got = append(got, h.Path)
+		}
+		slices.Sort(got)
+		if !slices.Equal(got, want) || r.Total != len(want) {
+			t.Errorf("%s %s: want %v, got %v total %d", query, scope, want, got, r.Total)
+		}
+	}
+	expect("лид-магниты", "knowledge", glossary, "knowledge/a.md")
+	expect("лид-магниты", "all", glossary, "knowledge/a.md")
+	expect("магнитик", "knowledge", glossary)
+	expect("материал контакт", "knowledge", glossary)
+	glossaryEntry("b.md")
+	expect("лид-магниты", "knowledge", glossary, "knowledge/b.md")
+	if e := os.Remove(filepath.Join(dir, glossary)); e != nil {
+		t.Fatal(e)
+	}
+	expect("лид-магниты", "knowledge")
+	testwiki.Write(t, dir, glossary, "## Лид-магнит\n\n**Контекст:** [Статья](a.md)\n"+strings.Repeat("x", corpus.ScanLimit))
+	expect("лид-магниты", "knowledge")
 }

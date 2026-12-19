@@ -28,6 +28,9 @@ type Index struct {
 type view struct {
 	db   *sqlite3.Conn
 	docs map[string]document
+	// names maps a page to the H2 headwords of glossary entries whose
+	// context link points to it.
+	names map[string]string
 }
 type stamp struct {
 	size     int64
@@ -39,6 +42,7 @@ type document struct {
 	kind    string
 	skipped bool
 	page    *page.Page
+	names   string
 }
 
 func (idx *Index) Close() error {
@@ -70,7 +74,7 @@ func newView() (*view, error) {
 		// splits them exactly and avoids Unicode tables in the hot path.
 		err = db.Exec(`PRAGMA temp_store=MEMORY;
  CREATE VIRTUAL TABLE docs USING fts5(
- path UNINDEXED, title, description, filename, headings, body,
+ path UNINDEXED, title, description, filename, glossary, headings, body,
  content='', contentless_delete=1, contentless_unindexed=1,
  tokenize='ascii'
  )`)
@@ -112,13 +116,14 @@ func (idx *Index) current(w *corpus.Wiki, scope string) (*view, error) {
 }
 
 func (v *view) refresh(w *corpus.Wiki, scope string) (err error) {
-	files := make(map[string]stamp, len(v.docs))
+	all := make(map[string]stamp, len(v.docs))
 	err = w.WalkFiles(scope, func(name string, info fs.FileInfo) {
-		files[name] = stamp{info.Size(), info.ModTime()}
+		all[name] = stamp{info.Size(), info.ModTime()}
 	})
 	if err != nil {
 		return err
 	}
+	files := maps.Clone(all)
 	var remove []string
 	for path, old := range v.docs {
 		if now, ok := files[path]; ok && now.size == old.size && now.modified.Equal(old.modified) {
@@ -127,6 +132,26 @@ func (v *view) refresh(w *corpus.Wiki, scope string) (err error) {
 			remove = append(remove, path)
 		}
 	}
+	// A glossary edit changes the headword field of the pages it links to,
+	// so those pages are indexed again although their own files are intact.
+	names := v.names
+	if _, ok := all[glossary]; !ok || v.names == nil {
+		names = map[string]string{}
+	}
+	if _, changed := files[glossary]; changed {
+		names = map[string]string{}
+		if f, skip, e := w.Scan(glossary); e == nil && f.Kind == corpus.Text && !skip {
+			names = glossaryNames(f.Text)
+		}
+	}
+	for path, d := range v.docs {
+		_, exists := all[path]
+		if _, changed := files[path]; exists && !changed && d.names != names[path] {
+			remove = append(remove, path)
+			files[path] = d.stamp
+		}
+	}
+	v.names = names
 	if len(files) == 0 && len(remove) == 0 {
 		return nil
 	}
@@ -149,26 +174,26 @@ func (v *view) refresh(w *corpus.Wiki, scope string) (err error) {
 		}
 		delete(v.docs, path)
 	}
-	ins, _, err := v.db.Prepare("INSERT INTO docs(path,title,description,filename,headings,body) VALUES(?,?,?,?,?,?)")
+	ins, _, err := v.db.Prepare("INSERT INTO docs(path,title,description,filename,glossary,headings,body) VALUES(?,?,?,?,?,?,?)")
 	if err != nil {
 		return err
 	}
 	defer ins.Close()
 	// Reading, parsing and stemming dominate a cold build, so they run in
 	// parallel. SQLite inserts stay on this goroutine.
-	names := slices.Sorted(maps.Keys(files))
-	rows := make([]row, len(names))
+	paths := slices.Sorted(maps.Keys(files))
+	rows := make([]row, len(paths))
 	next := make(chan int)
 	var wg sync.WaitGroup
-	for range min(runtime.GOMAXPROCS(0), len(names)) {
+	for range min(runtime.GOMAXPROCS(0), len(paths)) {
 		wg.Go(func() {
 			analyzer := &query{cache: map[string]string{}}
 			for i := range next {
-				rows[i] = analyze(w, names[i], files[names[i]], analyzer)
+				rows[i] = analyze(w, paths[i], files[paths[i]], names[paths[i]], analyzer)
 			}
 		})
 	}
-	for i := range names {
+	for i := range paths {
 		next <- i
 	}
 	close(next)
@@ -186,7 +211,7 @@ func (v *view) refresh(w *corpus.Wiki, scope string) (err error) {
 			return err
 		}
 		r.doc.id = v.db.LastInsertRowID()
-		v.docs[names[i]] = r.doc
+		v.docs[paths[i]] = r.doc
 	}
 	return nil
 }
@@ -194,17 +219,17 @@ func (v *view) refresh(w *corpus.Wiki, scope string) (err error) {
 type row struct {
 	ok      bool
 	doc     document
-	columns [6]string
+	columns [7]string
 }
 
 // A file that disappears or becomes unreadable after the walk is left out,
 // exactly as if the walk had not seen it.
-func analyze(w *corpus.Wiki, name string, st stamp, analyzer *query) row {
+func analyze(w *corpus.Wiki, name string, st stamp, names string, analyzer *query) row {
 	f, skip, err := w.Scan(name)
 	if err != nil {
 		return row{}
 	}
-	r := row{ok: true, doc: document{stamp: st, kind: f.Kind, skipped: skip}}
+	r := row{ok: true, doc: document{stamp: st, kind: f.Kind, skipped: skip, names: names}}
 	var title, desc string
 	var body, heads strings.Builder
 	if f.Kind == corpus.Text && !skip {
@@ -221,7 +246,7 @@ func analyze(w *corpus.Wiki, name string, st stamp, analyzer *query) row {
 		}
 	}
 	r.columns[0] = name
-	for i, value := range []string{title, desc, pathWords(name), heads.String(), body.String()} {
+	for i, value := range []string{title, desc, pathWords(name), names, heads.String(), body.String()} {
 		r.columns[i+1] = analyzer.normalize(value)
 	}
 	return r
@@ -234,7 +259,7 @@ func (v *view) ranked(terms []string) ([]string, error) {
 		return nil, nil
 	}
 	stm, _, err := v.db.Prepare(`SELECT path FROM docs WHERE docs MATCH ?
- ORDER BY bm25(docs,0,8,4,4,2,1), path`)
+ ORDER BY bm25(docs,0,8,4,4,8,2,1), path`)
 	if err != nil {
 		return nil, err
 	}
