@@ -63,6 +63,14 @@ class ParseTest(unittest.TestCase):
         self.assertEqual([c["tool"] for c in t.calls], ["mcp__wiki__wiki_read", "mcp__wiki__wiki_read", "mcp__wiki__wiki_search"])
         self.assertEqual(jtbd.opened(t, "mcp", pathlib.Path("/w")), {"knowledge/a.md", "raw/s/README.md", "knowledge/b.md"})
 
+    def test_overview_counts_as_reading_the_pages_it_returns(self):
+        overview = "# Wiki\n\n## index.md\n\ntext\n\n## knowledge/index.md\n\n- [a](a.md)\n## Not a path\n"
+        events = transcript("A", tool("mcp__wiki__wiki_overview", {}, [{"type": "text", "text": overview}]))
+        self.assertEqual(jtbd.opened(jtbd.parse(events), "mcp", pathlib.Path("/w")), {"index.md", "knowledge/index.md"})
+        failed = transcript("A", tool("mcp__wiki__wiki_overview", {}, [{"type": "text", "text": overview}]))
+        failed[2]["message"]["content"][0]["is_error"] = True
+        self.assertEqual(jtbd.opened(jtbd.parse(failed), "mcp", pathlib.Path("/w")), set())
+
     def test_local_pages(self):
         events = transcript(
             "A",
@@ -164,7 +172,10 @@ class AttemptTest(unittest.TestCase):
         result, argv = self.attempt("local", transcript("A"), write=self.wiki / "knowledge" / "new.md")
         self.assertFalse(result["checks"]["wiki_unchanged"])
         self.assertNotIn("--mcp-config", argv)
-        self.assertIn("Bash(bin/wiki/okf-scan:*)", argv[argv.index("--allowedTools") + 1])
+        allowed = argv[argv.index("--allowedTools") + 1].split(",")
+        self.assertIn("Bash(bin/wiki/okf-scan:*)", allowed)
+        self.assertIn("Bash(./bin/wiki/okf-scan:*)", allowed)
+        self.assertIn(f"Bash({self.wiki}/bin/wiki/okf-scan:*)", allowed)
 
     def test_provider_env_reaches_only_the_session(self):
         env_file = self.tmp / "hermes.env"

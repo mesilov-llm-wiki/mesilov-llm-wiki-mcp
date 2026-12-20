@@ -57,6 +57,11 @@ Follow these rules whenever you answer a question from the wiki.
 - Distinguish what a source states, your own inference, hypotheses,
   proposals and decisions that were taken.
 - Show material conflicts, gaps and unknowns.
+- Put text in quotation marks only when it is copied
+  character for character from the material: the same words, word forms,
+  order and punctuation. Do not inflect, shorten or reorder a quotation to fit your
+  sentence. Mark an omission with an ellipsis, or retell the passage
+  without quotation marks. Name page titles in their original form.
 
 ## Stay read-only
 
