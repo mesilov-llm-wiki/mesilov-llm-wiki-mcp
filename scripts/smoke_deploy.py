@@ -89,15 +89,18 @@ def prepare(work):
     token.write_text("not-used-by-file-repos\n")
     give_to_sync_user(token)
     # The bare repository belongs to the runner, not to UID 65533, so git
-    # needs safe.directory. An operator's remote repository does not.
+    # needs safe.directory. An operator's remote repository does not. Git
+    # drops GIT_CONFIG_COUNT for the local upload-pack, so use a system file.
+    gitconfig = work / "gitconfig"
+    gitconfig.write_text("[safe]\n\tdirectory = *\n")
+    gitconfig.chmod(0o644)
     (work / "override.yml").write_text(f"""
 services:
   git-sync:
     environment:
-      GIT_CONFIG_COUNT: "1"
-      GIT_CONFIG_KEY_0: safe.directory
-      GIT_CONFIG_VALUE_0: "*"
+      GIT_CONFIG_SYSTEM: /etc/smoke-gitconfig
     volumes:
+      - {gitconfig}:/etc/smoke-gitconfig:ro
       - {bare}:/repo:ro
 secrets:
   git-token:

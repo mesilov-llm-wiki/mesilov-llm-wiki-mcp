@@ -236,7 +236,7 @@ ops-репозитории; секреты не хранятся ни там, н
    `testdata/wiki`. git-sync читает его по `file:///repo` из
    смонтированного только для чтения каталога.
 2. Запускает `compose.yml` и `compose.https.yml` с тестовым override:
-   `file:///repo`, `safe.directory` через `GIT_CONFIG_*` (bare-репозиторий
+   `file:///repo`, `safe.directory` через `GIT_CONFIG_SYSTEM` (bare-репозиторий
    принадлежит раннеру, а не UID 65533), токен `65533:0400`,
    `WIKI_SYNC_PERIOD=1s`, проверяемый образ через `MCP_IMAGE` и
    `MCP_VERSION`, свободный порт на `127.0.0.1`, уникальное имя проекта.
