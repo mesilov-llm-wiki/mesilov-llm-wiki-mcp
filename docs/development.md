@@ -1,0 +1,67 @@
+# Разработка и выпуск
+
+Процесс работы с задачами, OpenSpec и worktree описан в
+[AGENTS.md](../AGENTS.md) и скилле
+[repo-maintainer](../.claude/skills/repo-maintainer/SKILL.md).
+
+## Проверки
+
+```sh
+go vet ./...
+go test -race ./...
+python3 scripts/test_distribution.py
+python3 scripts/test_jtbd.py
+```
+
+Тест транспорта открывает порт на loopback и собирает подпроцесс.
+Регрессионная проверка поиска — в [search.md](search.md#регрессионная-проверка),
+совместимость с клиентами — в [compatibility.md](compatibility.md).
+
+## Политика чтения
+
+Памятка для модели состоит из политики чтения `internal/server/reading-policy.md`
+и указаний по работе через сервер `internal/server/instructions.md`. Оба
+файла встраиваются в бинарник через `go:embed`. Сервер не читает правила
+из обслуживаемой вики, в том числе из `.agents/skills/`.
+
+Общий файл политики в `llm-wiki-skill` ещё не опубликован
+([llm-wiki-skill#61](https://github.com/mesilov-llm-wiki/llm-wiki-skill/issues/61)).
+Поэтому `v0.1.0` встраивает собственную редакцию по списку правил из этой
+задачи. Файл `internal/server/reading-policy.source` указывает
+`origin: local` и ссылку на задачу. Переход на файл навыка запланирован
+на `v0.2.0` ([#2](https://github.com/mesilov-llm-wiki/mesilov-llm-wiki-mcp/issues/2)).
+
+Для перехода скопируйте файл из проверенного коммита навыка и запишите
+источник. Перед каждой пересборкой сверяйте байты:
+
+```sh
+POLICY_SHA=<полный SHA коммита llm-wiki-skill>
+git -C ../llm-wiki-skill show "$POLICY_SHA:skills/wiki-query/references/reading-policy.md" > internal/server/reading-policy.md
+printf 'origin: skills/wiki-query/references/reading-policy.md\ncommit: %s\n' "$POLICY_SHA" > internal/server/reading-policy.source
+git -C ../llm-wiki-skill show "$POLICY_SHA:skills/wiki-query/references/reading-policy.md" | cmp - internal/server/reading-policy.md
+go test ./internal/server
+```
+
+Тесты проверяют формат отметки, отсутствие имён инструментов и команд
+в политике и её место в памятке. После замены политики повторите
+[парную приёмку J01–J32](../testdata/jtbd/README.md).
+
+## Docker-образ
+
+Локальная проверка до выпуска использует непубликуемый образ и две
+разные вики. Нужны Docker, Python 3 и подготовленный снимок Hexlet
+(`python3 scripts/prepare_search.py runs/hexlet`).
+
+```sh
+docker build -t llm-wiki-mcp:check .
+python3 scripts/smoke_image.py llm-wiki-mcp:check runs/hexlet
+```
+
+## Выпуск
+
+Отправка ветки запускает проверки без публикации. Только отправка
+тега версии после ручной приёмки запускает выпуск: бинарники в
+GitHub Releases и образ `ghcr.io/mesilov-llm-wiki/mcp`. Для `v0.1.0` образ
+получит теги `0.1.0` и `latest`. Для `v0.2.0-rc.1` он получит только
+`0.2.0-rc.1`. Используйте версии без метаданных `+build`, чтобы версия
+после удаления `v` была допустимым тегом Docker.
