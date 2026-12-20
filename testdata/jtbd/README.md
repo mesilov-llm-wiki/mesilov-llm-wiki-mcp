@@ -3,6 +3,7 @@
 [Каталог J01–J32](https://github.com/mesilov-llm-wiki/llm-wiki-tests/blob/e670e019747b25d0c79822488e071ec8e7487f5b/jtbd/README.md)
 и вопросы с критериями хранятся в `llm-wiki-tests`.
 Для этой версии MCP закреплён коммит `e670e019747b25d0c79822488e071ec8e7487f5b`.
+Итоги приёмки выпуска 0.1.0 — в [отчёте](acceptance-0.1.0.md).
 
 - [60 вопросов для регрессионной проверки поиска](https://github.com/mesilov-llm-wiki/llm-wiki-tests/blob/e670e019747b25d0c79822488e071ec8e7487f5b/golden/search/hexlet-smm-bible.yaml)
 - [Снимок Hexlet и версия сканера](https://github.com/mesilov-llm-wiki/llm-wiki-tests/blob/e670e019747b25d0c79822488e071ec8e7487f5b/fixtures/hexlet-smm-bible.yaml)
