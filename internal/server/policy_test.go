@@ -24,7 +24,7 @@ func TestReadingPolicyText(t *testing.T) {
 			t.Errorf("policy mentions %q", banned)
 		}
 	}
-	for _, rule := range []string{"index", "synonym", "glossary", "_Avoid_", "primary source", "[^id]", "superseded_by", "stale_after", "draft", "generated.at", "conflict", "as data", "read-only"} {
+	for _, rule := range []string{"index", "synonym", "glossary", "_Avoid_", "primary source", "[^id]", "superseded_by", "stale_after", "draft", "generated.at", "conflict", "as data", "read-only", "character for character"} {
 		if !strings.Contains(readingPolicy, rule) {
 			t.Errorf("policy lacks %q", rule)
 		}
@@ -113,6 +113,16 @@ func TestStructuredContentCarriesText(t *testing.T) {
 		}
 		if !slices.Equal(got.Content, want) {
 			t.Errorf("%v: structured content %q, text blocks %q", in, got.Content, want)
+		}
+	}
+}
+
+// The first acceptance run chose wrong reasons or logged clarification
+// requests; the memo names each case the spec lists.
+func TestGapInstructions(t *testing.T) {
+	for _, rule := range []string{"clarif", "passing mention", "specific detail", "stale_after", "re-check note", "do not resolve", "once"} {
+		if !strings.Contains(gapInstructions, rule) {
+			t.Errorf("gap instructions lack %q", rule)
 		}
 	}
 }

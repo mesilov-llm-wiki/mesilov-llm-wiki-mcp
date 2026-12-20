@@ -104,12 +104,19 @@ def parse(events):
     return t
 
 
+OVERVIEW_PAGE = re.compile(r"^## ([\w./-]+\.md)\s*$", re.M)
+
+
 def opened(t, mode, root):
     """Wiki paths whose text the agent read."""
     paths = set()
     for call in t.calls:
         args = call["input"]
-        if mode == "mcp" and call["tool"].endswith("wiki_read"):
+        if mode == "mcp" and call["tool"].endswith("wiki_overview") and not call["error"]:
+            # The overview returns the index pages in full under their paths.
+            for text in strings(call["output"]):
+                paths.update(OVERVIEW_PAGE.findall(text))
+        elif mode == "mcp" and call["tool"].endswith("wiki_read"):
             for p in ([args["path"]] if args.get("path") else []) + list(args.get("paths") or []):
                 paths.add(p.lstrip("/"))
         elif mode == "local" and call["tool"] == "Read" and args.get("file_path"):
@@ -231,7 +238,7 @@ def argv(cfg, case, mode, wiki, out):
     # Read-only shell commands run without approval in Claude Code; anything
     # else, including network access, is denied in a headless session.
     return args + ["--tools", ",".join(LOCAL_TOOLS[:3] + ["Bash", "Skill"]),
-                   "--allowedTools", ",".join(LOCAL_TOOLS + [f"Bash({OKF_SCAN}:*)"])]
+                   "--allowedTools", ",".join(LOCAL_TOOLS + [f"Bash({p}:*)" for p in (OKF_SCAN, f"./{OKF_SCAN}", f"{wiki}/{OKF_SCAN}")])]
 
 
 def attempt(cfg, case, mode, n, wiki, out):
