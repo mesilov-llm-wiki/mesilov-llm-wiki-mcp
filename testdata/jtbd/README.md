@@ -1,15 +1,15 @@
 # Общие проверки чтения llm-wiki
 
-[Каталог J01–J32](https://github.com/mesilov-llm-wiki/llm-wiki-tests/blob/e670e019747b25d0c79822488e071ec8e7487f5b/jtbd/README.md)
+[Каталог J01–J32 (33 вопроса)](https://github.com/mesilov-llm-wiki/llm-wiki-tests/blob/1fe4bebb04a006ca1d65ee4bc26bbee9a011dae8/jtbd/README.md)
 и вопросы с критериями хранятся в `llm-wiki-tests`.
-Для этой версии MCP закреплён коммит `e670e019747b25d0c79822488e071ec8e7487f5b`.
+Для этой версии MCP закреплён коммит `1fe4bebb04a006ca1d65ee4bc26bbee9a011dae8`.
 Итоги приёмки выпуска 0.1.0 — в [отчёте](acceptance-0.1.0.md).
 
-- [60 вопросов для регрессионной проверки поиска](https://github.com/mesilov-llm-wiki/llm-wiki-tests/blob/e670e019747b25d0c79822488e071ec8e7487f5b/golden/search/hexlet-smm-bible.yaml)
-- [Снимок Hexlet и версия сканера](https://github.com/mesilov-llm-wiki/llm-wiki-tests/blob/e670e019747b25d0c79822488e071ec8e7487f5b/fixtures/hexlet-smm-bible.yaml)
-- [Подготовка копий и порядок парного прогона](https://github.com/mesilov-llm-wiki/llm-wiki-tests/blob/e670e019747b25d0c79822488e071ec8e7487f5b/README.md)
-- [Пример проверки устаревшей страницы](https://github.com/mesilov-llm-wiki/llm-wiki-tests/blob/e670e019747b25d0c79822488e071ec8e7487f5b/jtbd/J17-01.yaml)
-- [Шаблон отчёта](https://github.com/mesilov-llm-wiki/llm-wiki-tests/blob/e670e019747b25d0c79822488e071ec8e7487f5b/jtbd/report.md)
+- [60 вопросов для регрессионной проверки поиска](https://github.com/mesilov-llm-wiki/llm-wiki-tests/blob/1fe4bebb04a006ca1d65ee4bc26bbee9a011dae8/golden/search/hexlet-smm-bible.yaml)
+- [Снимок Hexlet и версия сканера](https://github.com/mesilov-llm-wiki/llm-wiki-tests/blob/1fe4bebb04a006ca1d65ee4bc26bbee9a011dae8/fixtures/hexlet-smm-bible.yaml)
+- [Подготовка копий и порядок парного прогона](https://github.com/mesilov-llm-wiki/llm-wiki-tests/blob/1fe4bebb04a006ca1d65ee4bc26bbee9a011dae8/README.md)
+- [Пример проверки устаревшей страницы](https://github.com/mesilov-llm-wiki/llm-wiki-tests/blob/1fe4bebb04a006ca1d65ee4bc26bbee9a011dae8/jtbd/J17-01.yaml)
+- [Шаблон отчёта](https://github.com/mesilov-llm-wiki/llm-wiki-tests/blob/1fe4bebb04a006ca1d65ee4bc26bbee9a011dae8/jtbd/report.md)
 
 Обновляйте сценарии в общем репозитории. При смене версии сверяйте
 [локальные вопросы поиска](../golden/hexlet-smm-bible.yaml) и

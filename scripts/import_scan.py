@@ -9,7 +9,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 SUITE = ROOT.parent / "llm-wiki-tests"
 WIKI = ROOT.parent / "hexlet-smm-bible-llm-wiki-example"
-PIN = "e670e019747b25d0c79822488e071ec8e7487f5b"
+PIN = "1fe4bebb04a006ca1d65ee4bc26bbee9a011dae8"
 OUT = ROOT / "testdata/golden/okf-scan"
 
 if subprocess.check_output(["git", "-C", SUITE, "rev-parse", "HEAD"], text=True).strip() != PIN:
