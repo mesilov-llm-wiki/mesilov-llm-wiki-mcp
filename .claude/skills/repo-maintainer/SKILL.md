@@ -1,0 +1,121 @@
+---
+name: repo-maintainer
+description: Обязательный процесс разработки mesilov-llm-wiki-mcp. Use for any work in this repository — a change request, a bug, a feature, planning a milestone, an OpenSpec change, implementing an issue, a pull request, a review or a release. Covers GitHub issues, SemVer milestones, OpenSpec with issue traceability, and one git worktree per issue (bin/worktree-start, bin/worktree-finish).
+---
+
+# Мейнтейнер mesilov-llm-wiki-mcp
+
+Веди каждое изменение по одной цепочке:
+issue → milestone → OpenSpec change → worktree → PR → merge → удаление worktree.
+
+Скилл не разрешает внешние действия сам по себе. Создание issue и PR, push,
+merge, тег и изменение настроек GitHub выполняй только в рамках поручения
+пользователя. Готовый PR ещё не merge, а merge ещё не релиз.
+
+Репозиторий: `mesilov-llm-wiki/mesilov-llm-wiki-mcp`, основная ветка `main`.
+
+## 1. Запросы на изменения — GitHub issues
+
+Любое изменение начинается с issue. Если пользователь просит изменение,
+а issue нет, сначала оформи её и получи номер. Без номера не создавай
+worktree, OpenSpec change и PR.
+
+- Одна issue — одна логическая единица работы. Большой запрос разбей
+  на несколько issue.
+- Текст issue: проблема, предложение, критерии приёмки. Пиши по-русски.
+- Метка по типу: `enhancement` — продуктовая фича, `bug` — дефект,
+  `documentation` — документация и процесс.
+- Перед созданием проверь дубликаты: `gh issue list --search "<слова>"`.
+- Issue без milestone — входящий запрос, а не запланированная работа.
+
+## 2. Milestones по SemVer
+
+Milestone — это объём будущего релиза. Название совпадает с тегом:
+`vMAJOR.MINOR.PATCH`, например `v0.2.0`.
+
+- Продуктовые фичи собирай в логические milestones следующей minor-версии.
+  В одном milestone — фичи, которые вместе дают пользователю законченный
+  результат.
+- Исправления дефектов без новых возможностей идут в patch-milestone
+  (`v0.2.1`).
+- Несовместимое изменение контракта MCP-инструментов, флагов CLI или
+  образа поднимает major. До `v1.0.0` оно поднимает minor и явно
+  отмечается в issue.
+- Документация и процесс milestone не требуют, если не входят в релиз.
+
+Назначить: `gh issue edit <N> --milestone v0.2.0`.
+Список: `gh api repos/{owner}/{repo}/milestones -q '.[].title'`.
+
+Релиз выпускают, когда все issue milestone закрыты. Тег `vX.Y.Z` на `main`
+запускает `.github/workflows/release.yml`: бинарники и образ
+`ghcr.io/mesilov-llm-wiki/mcp`. Тег ставь только по прямой команде
+пользователя. После релиза закрой milestone.
+
+## 3. Изменения кода — через OpenSpec с трассировкой на issue
+
+Изменения в `cmd/`, `internal/`, `Dockerfile`, `go.mod`, в скриптах сборки
+и релиза, в CI и в поведении образа проходят через OpenSpec change:
+
+1. `/opsx:propose` (скилл `openspec-propose`) — proposal, specs, design,
+   tasks. Только планирование. Покажи артефакты пользователю и дождись
+   согласия.
+2. `/opsx:apply` (`openspec-apply-change`) — реализация по `tasks.md`.
+3. `/opsx:archive` (`openspec-archive-change`) — в той же ветке, когда
+   задачи выполнены и проверки прошли. Так `openspec/specs/` в `main`
+   совпадает с кодом.
+
+Трассировка обязательна. Сразу под заголовком `proposal.md` укажи строку
+
+```markdown
+Issue: mesilov-llm-wiki/mesilov-llm-wiki-mcp#<N>
+```
+
+Если change закрывает несколько issue, перечисли их через запятую. Это же
+правило записано в `openspec/config.yaml`. Имя change — kebab-case
+с глаголом: `run-image-as-nonroot`.
+
+Без OpenSpec, но с issue, идут изменения, которые не меняют поведение
+продукта: README, CHANGELOG, `AGENTS.md`, скиллы в `.claude/skills/`,
+инструменты процесса в `bin/`, тесты без изменения поведения.
+
+## 4. Работа в worktree
+
+Каждая issue — свой worktree `.worktree/issue-<N>` и ветка `issue/<N>`.
+Основная копия репозитория общая для параллельных сессий. Не переключай
+в ней ветки, не коммить и не правь там файлы.
+
+| Действие | Команда |
+| --- | --- |
+| Начать или продолжить issue | `bin/worktree-start <N>` |
+| Удалить worktree после merge | `bin/worktree-finish <N>` (из основной копии) |
+| Посмотреть worktree | `git worktree list` |
+
+`worktree-start` проверяет, что issue открыта, создаёт ветку от свежего
+`origin/main` или продолжает существующую `issue/<N>` и печатает путь
+последней строкой. Повторный вызов безопасен.
+
+`worktree-finish` удаляет worktree и локальную ветку, только если worktree
+чистый и ветка влита в `origin/main` (merge, squash или rebase). Иначе он
+ничего не удаляет. Отказ не обходи через `git worktree remove --force` или
+`git branch -D`: сообщи пользователю причину. Игнорируемые файлы worktree,
+например `runs/`, удаляются вместе с ним.
+
+Встроенные worktree агентов (`claude --worktree`, `EnterWorktree`,
+`.claude/worktrees/`) не используй.
+
+## 5. Полный цикл issue
+
+1. Issue есть и, если это продуктовая работа, стоит в milestone.
+2. `bin/worktree-start <N>`, дальше все команды внутри `.worktree/issue-<N>`.
+3. OpenSpec change с `Issue: ...#<N>`, если меняется код (раздел 3).
+4. Реализация и проверки из `AGENTS.md`, плюс `git diff --check`.
+5. Коммиты с понятным сообщением о результате. Только свой scope.
+6. `git push -u origin issue/<N>`.
+7. PR в `main`: `gh pr create --base main --head issue/<N>`. В теле —
+   что изменилось, как проверено и `Closes #<N>`. Milestone PR совпадает
+   с milestone issue.
+8. Дождись зелёного CI: `gh pr checks <PR> --watch`. Красный CI исправляй
+   в той же ветке.
+9. Merge — только по поручению пользователя.
+10. После merge: `cd <основная копия> && bin/worktree-finish <N>`.
+    Проверь, что issue закрылась.

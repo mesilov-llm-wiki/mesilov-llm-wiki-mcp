@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# Remove the worktree of one GitHub issue after its work is in main.
+#
+#   bin/worktree-finish <issue-number>
+#
+# Refuses unless the worktree is clean and its branch issue/<N> is in
+# origin/main: either HEAD is an ancestor of origin/main, or a merged pull
+# request has exactly HEAD as its head (squash and rebase merges). Then it
+# removes .worktree/issue-<N> and the local branch. The remote branch stays.
+# Ignored files inside the worktree (runs/, built binaries) are deleted.
+set -euo pipefail
+
+die() { echo "worktree-finish: $*" >&2; exit 1; }
+
+[[ $# -eq 1 && $1 =~ ^[1-9][0-9]*$ ]] || {
+    echo "usage: bin/worktree-finish <issue-number>" >&2
+    exit 2
+}
+issue=$1
+base=main
+branch="issue/$issue"
+
+root=$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")
+dir="$root/.worktree/issue-$issue"
+g() { git -C "$root" "$@"; }
+
+g worktree list --porcelain | grep -qxF "worktree $dir" || die "no worktree at $dir"
+case "$(pwd -P)/" in
+"$(cd "$dir" && pwd -P)"/*) die "the shell is inside $dir; run: cd $root && bin/worktree-finish $issue" ;;
+esac
+
+current=$(git -C "$dir" symbolic-ref --short -q HEAD || true)
+[[ $current == "$branch" ]] || die "$dir is on '${current:-detached HEAD}', expected '$branch'"
+dirty=$(git -C "$dir" status --porcelain --untracked-files=all)
+[[ -z $dirty ]] || die "$dir has uncommitted changes:"$'\n'"$dirty"
+
+head=$(git -C "$dir" rev-parse HEAD)
+g fetch --quiet origin "$base"
+
+if g merge-base --is-ancestor "$head" "origin/$base"; then
+    how="$head is in origin/$base"
+else
+    command -v gh >/dev/null || die "$branch is not an ancestor of origin/$base and gh is not installed to check pull requests"
+    prs=$(cd "$root" && gh pr list --head "$branch" --state merged --json number,headRefOid \
+        -q '.[] | "\(.number) \(.headRefOid)"') || die "gh pr list failed"
+    [[ -n $prs ]] || die "$branch is not merged into origin/$base: no merged pull request"
+    pr=$(awk -v h="$head" '$2 == h { print $1; exit }' <<<"$prs")
+    [[ -n $pr ]] || die "$branch has commits that no merged pull request contains (HEAD $head, merged: $(tr '\n' ' ' <<<"$prs"))"
+    how="pull request #$pr merged with head $head"
+fi
+
+g worktree remove "$dir"
+g branch -D --quiet "$branch"
+g worktree prune
+echo "worktree-finish: removed $dir and branch $branch ($how)" >&2

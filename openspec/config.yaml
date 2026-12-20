@@ -30,3 +30,7 @@ schema: spec-driven
 #     archive:
 #       guidance:
 #         - Summarize the archive outcome before finishing
+
+rules:
+  proposal:
+    - "Сразу под заголовком укажи трассировку на GitHub issue строкой `Issue: mesilov-llm-wiki/mesilov-llm-wiki-mcp#<N>`; несколько issue перечисли через запятую. Без issue change не создаётся."

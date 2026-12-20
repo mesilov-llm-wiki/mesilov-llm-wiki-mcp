@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+# Create, or reuse, the worktree for one GitHub issue.
+#
+#   bin/worktree-start <issue-number>
+#
+# Worktree: <repo>/.worktree/issue-<N>; branch: issue/<N>.
+# A new branch starts from origin/main. An existing local or remote
+# issue/<N> branch is resumed. The last line of stdout is the worktree path.
+set -euo pipefail
+
+die() { echo "worktree-start: $*" >&2; exit 1; }
+
+[[ $# -eq 1 && $1 =~ ^[1-9][0-9]*$ ]] || {
+    echo "usage: bin/worktree-start <issue-number>" >&2
+    exit 2
+}
+issue=$1
+base=main
+branch="issue/$issue"
+
+# The main checkout, even when called from inside another worktree.
+root=$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")
+dir="$root/.worktree/issue-$issue"
+g() { git -C "$root" "$@"; }
+
+if command -v gh >/dev/null; then
+    if state=$(cd "$root" && gh issue view "$issue" --json state -q .state 2>/dev/null); then
+        [[ $state == OPEN ]] || die "issue #$issue is $state"
+    else
+        die "cannot read issue #$issue: not found, or gh is offline or not logged in"
+    fi
+else
+    echo "worktree-start: gh is not installed; issue #$issue is not checked" >&2
+fi
+
+# Keep .worktree/ out of git status even on branches without the .gitignore rule.
+if ! g check-ignore -q ".worktree/issue-$issue"; then
+    exclude=$(git rev-parse --path-format=absolute --git-common-dir)/info/exclude
+    mkdir -p "$(dirname "$exclude")"
+    echo "/.worktree/" >>"$exclude"
+fi
+
+if [[ -e $dir ]]; then
+    g worktree list --porcelain | grep -qxF "worktree $dir" ||
+        die "$dir exists but is not a registered worktree; inspect and remove it by hand"
+    current=$(git -C "$dir" symbolic-ref --short -q HEAD || true)
+    [[ $current == "$branch" ]] || die "$dir is on '${current:-detached HEAD}', expected '$branch'"
+    echo "worktree-start: reusing $dir ($branch)" >&2
+    echo "$dir"
+    exit 0
+fi
+
+g fetch --quiet origin "$base"
+if g show-ref --verify --quiet "refs/heads/$branch"; then
+    g worktree add --quiet "$dir" "$branch"
+    echo "worktree-start: resumed local branch $branch" >&2
+elif g ls-remote --exit-code --heads origin "$branch" >/dev/null; then
+    g fetch --quiet origin "refs/heads/$branch:refs/remotes/origin/$branch"
+    g worktree add --quiet --track -b "$branch" "$dir" "origin/$branch"
+    echo "worktree-start: resumed origin/$branch" >&2
+else
+    g worktree add --quiet --no-track -b "$branch" "$dir" "origin/$base"
+    echo "worktree-start: created $branch from origin/$base" >&2
+fi
+echo "$dir"
