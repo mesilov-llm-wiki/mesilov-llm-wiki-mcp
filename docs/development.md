@@ -55,7 +55,14 @@ go test ./internal/server
 ```sh
 docker build -t llm-wiki-mcp:check .
 python3 scripts/smoke_image.py llm-wiki-mcp:check runs/hexlet
+python3 scripts/smoke_deploy.py llm-wiki-mcp:check
 ```
+
+`smoke_deploy.py` поднимает комплект `deploy/` на локальном
+bare-репозитории, делает коммит и проверяет, что новый текст виден
+без перезапуска MCP, а `/healthz` всё время отвечает 200. Ему нужны
+Git и `sudo` без пароля: файл токена передаётся UID 65533, как это
+делает оператор. Порт публикуется только на `127.0.0.1`.
 
 ## Выпуск
 

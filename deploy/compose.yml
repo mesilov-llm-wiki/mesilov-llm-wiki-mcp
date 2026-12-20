@@ -1,0 +1,49 @@
+# Комплект развёртывания MCP-сервера одной вики из Git-репозитория.
+# Инструкция: docs/deploy.md. Запуск: docker compose up -d (не docker stack deploy).
+name: ${COMPOSE_PROJECT_NAME:-llm-wiki-mcp}
+
+services:
+  git-sync:
+    image: registry.k8s.io/git-sync/git-sync:v4.8.1
+    user: "65533:65533"
+    restart: unless-stopped
+    environment:
+      GITSYNC_REPO: ${WIKI_REPO:?set WIKI_REPO in .env}
+      GITSYNC_REF: ${WIKI_REF:-HEAD}
+      GITSYNC_ROOT: /git
+      GITSYNC_LINK: current
+      GITSYNC_PERIOD: ${WIKI_SYNC_PERIOD:-60s}
+      GITSYNC_MAX_FAILURES: "-1"
+      GITSYNC_STALE_WORKTREE_TIMEOUT: 10m
+      # / отвечает 200 только после первой синхронизации.
+      GITSYNC_HTTP_BIND: 127.0.0.1:8081
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8081/"]
+      interval: 5s
+      timeout: 3s
+      retries: 3
+      start_period: 10m
+      start_interval: 1s
+    volumes:
+      - wiki:/git
+
+  mcp:
+    image: ${MCP_IMAGE:-ghcr.io/mesilov-llm-wiki/mcp}:${MCP_VERSION:-0.2.0}
+    user: "65533:65533"
+    restart: unless-stopped
+    read_only: true
+    depends_on:
+      git-sync:
+        condition: service_healthy
+    environment:
+      WIKI_ROOT: /git/current${WIKI_SUBDIR:-}
+      WIKI_NAME: ${WIKI_NAME:-wiki}
+      WIKI_DESCRIPTION: ${WIKI_DESCRIPTION:-}
+      WIKI_ADDR: 0.0.0.0:8080
+    ports:
+      - "${MCP_PUBLISH:-127.0.0.1}:${MCP_PORT:-8080}:8080"
+    volumes:
+      - wiki:/git:ro
+
+volumes:
+  wiki: {}

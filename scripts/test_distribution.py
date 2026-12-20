@@ -41,6 +41,30 @@ class DistributionTest(unittest.TestCase):
                          ["COPY --from=build /out/llm-wiki-mcp /llm-wiki-mcp"])
         self.assertNotIn("RUN ", runtime)
 
+    def compose(self, name):
+        return yaml.load((ROOT / "deploy" / name).read_text(), Loader=yaml.BaseLoader)
+
+    def test_deploy_kit(self):
+        base = self.compose("compose.yml")
+        sync, mcp = base["services"]["git-sync"], base["services"]["mcp"]
+        self.assertRegex(sync["image"], r"^registry\.k8s\.io/git-sync/git-sync:v4\.\d+\.\d+$")
+        self.assertRegex(mcp["image"], r":\$\{MCP_VERSION:-\d+\.\d+\.\d+\}$")
+        self.assertEqual(sync["volumes"], ["wiki:/git"])
+        self.assertEqual(mcp["volumes"], ["wiki:/git:ro"])
+        self.assertEqual(mcp["read_only"], "true")
+        self.assertEqual(sync["user"], mcp["user"])
+        self.assertEqual(mcp["ports"], ["${MCP_PUBLISH:-127.0.0.1}:${MCP_PORT:-8080}:8080"])
+        self.assertTrue(mcp["environment"]["WIKI_ROOT"].startswith("/git/current"))
+        self.assertNotIn("ports", sync)
+        env = (ROOT / "deploy/.env.example").read_text()
+        self.assertRegex(env, r"(?m)^MCP_PUBLISH=127\.0\.0\.1$")
+        for name in ["compose.yml", "compose.ssh.yml", "compose.https.yml"]:
+            services = self.compose(name)["services"]
+            self.assertEqual(set(services) - {"git-sync", "mcp"}, set(), name)
+            mcp = services.get("mcp", {})
+            self.assertNotIn("secrets", mcp, name)
+            self.assertFalse([k for k in mcp.get("environment", {}) if k.startswith("GITSYNC_")], name)
+
 
 if __name__ == "__main__":
     unittest.main()

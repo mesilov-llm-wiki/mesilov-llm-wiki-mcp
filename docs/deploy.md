@@ -1,0 +1,154 @@
+# Развёртывание для LiteLLM
+
+Комплект `deploy/` поднимает на хосте с Docker MCP-сервер одной вики
+из Git-репозитория. Новые коммиты вики доходят до сервера без
+перезапуска. Комплект рассчитан на такую схему: хост стоит внутри
+корпоративной сети и снаружи недоступен, а из интернета виден только
+LiteLLM Proxy на периметре. Аутентификацию, права и учёт берут на себя
+виртуальные ключи LiteLLM. У самого MCP-сервера аутентификации нет.
+
+## Как это устроено
+
+В Compose-проекте два готовых образа, собирать ничего не нужно.
+
+| Сервис | Образ | Что делает |
+|---|---|---|
+| `git-sync` | `registry.k8s.io/git-sync/git-sync:v4.8.1` | Забирает ветку вики в том `wiki` и атомарно переключает ссылку `/git/current` на новую ревизию |
+| `mcp` | `ghcr.io/mesilov-llm-wiki/mcp` | Читает том только для чтения и отдаёт `/mcp` и `/healthz` на порт `8080` |
+
+Сервер открывает корень вики заново на каждый вызов. Поэтому следующий
+вызов после переключения ссылки уже видит новую ревизию, а начатый вызов
+дочитывает прежнюю. Старые ревизии git-sync удаляет через 10 минут.
+При сбое Git-сервера git-sync повторяет попытки бесконечно, а сервер
+продолжает отдавать последнюю удачную ревизию. Учётные данные
+репозитория получает только `git-sync`.
+
+Шаблон версионируется вместе с сервером: в теге `vX.Y.Z` лежит комплект,
+проверенный с образом той же версии. Свою инсталляцию (`.env`,
+конфигурацию LiteLLM) держите в приватном репозитории эксплуатации.
+Секреты не храните ни там, ни здесь.
+
+## Требования к хосту
+
+- Linux с Docker Engine 25 или новее и Compose v2.
+- Исходящий доступ к `ghcr.io`, `registry.k8s.io` и Git-серверу вики.
+- Входящий доступ к порту MCP только с адресов LiteLLM. Docker публикует
+  порты через собственные правила iptables и обходит `ufw`, поэтому
+  ограничивайте доступ сетью или файрволом перед хостом.
+- Запуск через `docker compose`. `docker stack deploy` не подходит: Swarm
+  публикует порты на всех интерфейсах и игнорирует адрес публикации.
+
+## Установка
+
+1. Скачайте комплект из тега выпуска:
+
+   ```sh
+   git clone --depth 1 --branch v0.2.0 https://github.com/mesilov-llm-wiki/mesilov-llm-wiki-mcp.git
+   cd mesilov-llm-wiki-mcp/deploy
+   cp .env.example .env
+   ```
+
+2. Заполните `.env`. Обязательна только `WIKI_REPO`. Остальные переменные
+   описаны в самом файле.
+
+   | Переменная | Значение |
+   |---|---|
+   | `COMPOSE_FILE` | `compose.yml` для публичного репозитория, `compose.yml:compose.ssh.yml` для SSH, `compose.yml:compose.https.yml` для токена |
+   | `WIKI_REPO` | Адрес репозитория |
+   | `WIKI_REF` | Ветка или тег, по умолчанию ветка репозитория по умолчанию |
+   | `WIKI_SUBDIR` | Путь к вики внутри репозитория, например `/wiki` |
+   | `WIKI_SYNC_PERIOD` | Период опроса, по умолчанию `60s` |
+   | `WIKI_NAME`, `WIKI_DESCRIPTION` | Имя и описание, которые видит клиент |
+   | `MCP_VERSION` | Версия образа сервера |
+   | `MCP_PUBLISH`, `MCP_PORT` | Адрес и порт публикации, по умолчанию `127.0.0.1:8080` |
+
+   В корне вики должны быть `knowledge/` и `index.md` с `okf_version: "0.3"`.
+
+3. Положите учётные данные в `deploy/secrets/`. Контейнер `git-sync`
+   работает от UID 65533, а Compose монтирует файлы секретов без смены
+   владельца. Поэтому файлы должны принадлежать UID 65533.
+
+   SSH (`compose.ssh.yml`), ключ развёртывания только на чтение:
+
+   ```sh
+   sudo install -o 65533 -g 65533 -m 0400 ~/wiki-deploy-key secrets/git-ssh-key
+   ssh-keyscan gitlab.example.com > secrets/known_hosts
+   ```
+
+   HTTPS (`compose.https.yml`): токен с правом чтения репозитория и имя
+   пользователя в `WIKI_GIT_USERNAME`, например `oauth2` для GitLab.
+
+   ```sh
+   sudo install -o 65533 -g 65533 -m 0400 /dev/stdin secrets/git-token <<< "$TOKEN"
+   ```
+
+4. Для подключения LiteLLM укажите в `.env` внутренний IP хоста:
+   `MCP_PUBLISH=10.0.0.5`. Не указывайте публичный адрес и `0.0.0.0`:
+   вики станет доступна всем без аутентификации.
+
+5. Запустите и проверьте:
+
+   ```sh
+   docker compose up -d
+   docker compose logs git-sync
+   curl -i http://10.0.0.5:8080/healthz
+   ```
+
+   `docker compose up -d` ждёт первой синхронизации: `mcp` стартует, когда
+   healthcheck `git-sync` станет зелёным. Если синхронизация не удалась
+   за 10 минут, `git-sync` станет `unhealthy`, и `up` завершится ошибкой.
+   Причина будет в `docker compose logs git-sync`.
+
+## Подключение LiteLLM
+
+Зарегистрируйте сервер в `config.yaml` LiteLLM. Имя сервера становится
+префиксом инструментов (`team_wiki-wiki_search`): используйте латиницу,
+цифры и `_`. `transport` указывайте явно.
+
+```yaml
+mcp_servers:
+  team_wiki:
+    url: "http://10.0.0.5:8080/mcp"
+    transport: "http"
+    description: "Вики команды"
+```
+
+**По умолчанию LiteLLM открывает MCP-сервер всем ключам.** Ограничьте
+доступ через `object_permission` ключа или команды:
+
+```sh
+curl -X POST "https://litellm.example.com/key/generate" \
+  -H "Authorization: Bearer $LITELLM_MASTER_KEY" -H "Content-Type: application/json" \
+  -d '{"object_permission": {"mcp_servers": ["team_wiki"]}}'
+```
+
+Чтобы ключ без явного списка не получал доступ ко всем серверам, включите
+`general_settings.require_key_mcp_access_defined: true`. Клиенты
+подключаются к LiteLLM по адресу `https://litellm.example.com/mcp/team_wiki`
+с заголовком `x-litellm-api-key: Bearer <ключ>`. Подробности — в
+[документации LiteLLM](https://docs.litellm.ai/docs/mcp_control).
+
+Защита Host у сервера срабатывает только на loopback-адресах, поэтому
+`--allow-any-host` для обращений по IP хоста не нужен.
+
+## Обновление
+
+- **Вики.** Ничего делать не нужно: новые коммиты появляются в течение
+  периода опроса. Текущая ревизия:
+  `docker compose exec git-sync readlink /git/current`.
+- **Сервер.** Поменяйте `MCP_VERSION`, затем выполните
+  `docker compose pull && docker compose up -d`. Том с вики сохраняется.
+  Сверьте шаблон с `deploy/` нового тега.
+- **Вторая вики на том же хосте.** Отдельный каталог с копией комплекта,
+  свои `COMPOSE_PROJECT_NAME`, `MCP_PORT` и регистрация в LiteLLM.
+
+## Диагностика
+
+| Признак | Причина |
+|---|---|
+| `/healthz` 503 | Ревизия вики не проходит OKF 0.3: нет `index.md` с версией или каталога `knowledge/`. Исправляют в репозитории вики |
+| `up` ждёт или `git-sync` в состоянии `unhealthy` | Неверный `WIKI_REPO`, нет доступа к Git-серверу или ключу |
+| `Permission denied` к ключу или токену | Файл в `deploy/secrets/` не принадлежит UID 65533 |
+| `Host key verification failed` | В `secrets/known_hosts` нет ключа Git-сервера |
+| LiteLLM не подключается | `MCP_PUBLISH` остался `127.0.0.1` или файрвол не пускает адрес LiteLLM |
+| Новые коммиты не видны | Не та ветка в `WIKI_REF` или `WIKI_SUBDIR` указывает не туда |

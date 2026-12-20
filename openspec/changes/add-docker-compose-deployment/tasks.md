@@ -10,9 +10,9 @@
 
 ## 2. Комплект `deploy/`
 
-- [ ] 2.1 Добавить `deploy/compose.yml` по `design.md`; проверка: `docker compose -f deploy/compose.yml --env-file deploy/.env.example config` проходит при заданном `WIKI_REPO`
-- [ ] 2.2 Добавить `deploy/.env.example` с комментариями к каждой переменной и правило `.gitignore` для `deploy/.env` и `deploy/secrets/`; проверка: `git status` не показывает созданные локально `.env` и ключ
-- [ ] 2.3 Добавить в `scripts/test_distribution.py` офлайн-проверки: образы закреплены тегами, у `mcp` том `:ro` и `read_only`, у `mcp` нет секретов и `GITSYNC_*`, публикация по умолчанию на `127.0.0.1`, оба сервиса монтируют том по пути `/git`; проверка: `python3 scripts/test_distribution.py`
+- [x] 2.1 Добавить `deploy/compose.yml` по `design.md`; проверка: `docker compose -f deploy/compose.yml --env-file deploy/.env.example config` проходит при заданном `WIKI_REPO`
+- [x] 2.2 Добавить `deploy/.env.example` с комментариями к каждой переменной и правило `.gitignore` для `deploy/.env` и `deploy/secrets/`; проверка: `git status` не показывает созданные локально `.env` и ключ
+- [x] 2.3 Добавить в `scripts/test_distribution.py` офлайн-проверки: образы закреплены тегами, у `mcp` том `:ro` и `read_only`, у `mcp` нет секретов и `GITSYNC_*`, публикация по умолчанию на `127.0.0.1`, оба сервиса монтируют том по пути `/git`; проверка: `python3 scripts/test_distribution.py`
 
 ## 3. Смоук-тест
 
@@ -21,7 +21,7 @@
 
 ## 4. Документация
 
-- [ ] 4.1 Написать `docs/deploy.md` по разделу `design.md`: шаги JTBD от хоста до подключения LiteLLM, ограничение ключей через `object_permission.mcp_servers` и предупреждение, что по умолчанию сервер виден всем ключам, сеть и отсутствие аутентификации у MCP, обновление вики и версии сервера, диагностика
-- [ ] 4.2 Добавить ссылку на `docs/deploy.md` в README; в `docs/docker.md` описать, почему нельзя монтировать саму символическую ссылку; в `docs/operations.md` заменить общий совет о переключении ссылки отсылкой для Docker, а непроверенный раздел LiteLLM — ссылкой на `docs/deploy.md`; в `docs/development.md` описать локальный запуск `smoke_deploy.py`
+- [x] 4.1 Написать `docs/deploy.md` по разделу `design.md`: шаги JTBD от хоста до подключения LiteLLM, ограничение ключей через `object_permission.mcp_servers` и предупреждение, что по умолчанию сервер виден всем ключам, сеть и отсутствие аутентификации у MCP, обновление вики и версии сервера, диагностика
+- [x] 4.2 Добавить ссылку на `docs/deploy.md` в README; в `docs/docker.md` описать, почему нельзя монтировать саму символическую ссылку; в `docs/operations.md` заменить общий совет о переключении ссылки отсылкой для Docker, а непроверенный раздел LiteLLM — ссылкой на `docs/deploy.md`; в `docs/development.md` описать локальный запуск `smoke_deploy.py`
 - [ ] 4.3 Пройти сценарий из `docs/deploy.md` вручную на чистом каталоге с публичной вики (например, `hexlet-smm-bible-llm-wiki-example`) подключиться с другого адреса и, если есть доступ, через LiteLLM с ограниченным ключом; записать результат в PR
 - [ ] 4.4 Прогнать проверки из `AGENTS.md` и `git diff --check`

@@ -1,0 +1,16 @@
+# Доступ к репозиторию по SSH. Подключается через COMPOSE_FILE в .env.
+# Ключ и known_hosts видит только git-sync.
+services:
+  git-sync:
+    environment:
+      GITSYNC_SSH_KEY_FILE: /run/secrets/git-ssh-key
+      GITSYNC_SSH_KNOWN_HOSTS_FILE: /run/secrets/git-known-hosts
+    secrets:
+      - git-ssh-key
+      - git-known-hosts
+
+secrets:
+  git-ssh-key:
+    file: ./secrets/git-ssh-key
+  git-known-hosts:
+    file: ./secrets/known_hosts

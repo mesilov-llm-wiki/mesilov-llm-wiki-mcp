@@ -26,6 +26,9 @@ docker run --rm --user "$(id -u):$(id -g)" -p 127.0.0.1:8080:8080 \
 ```
 
 Проверка: `curl -i http://127.0.0.1:8080/healthz` возвращает 200.
+Для сервера, который сам забирает вики из Git и отдаёт её LiteLLM Proxy,
+используйте готовый комплект [`deploy/`](deploy/), инструкция —
+в [docs/deploy.md](docs/deploy.md).
 Образ собран для Linux amd64 и arm64. Для воспроизводимости закрепите
 версию вместо `latest`, список — в [Releases](https://github.com/mesilov-llm-wiki/mesilov-llm-wiki-mcp/releases).
 Подробности об образе — в [docs/docker.md](docs/docker.md).
@@ -73,6 +76,7 @@ stdio — клиент сам запускает контейнер:
 ## Документация
 
 - [Установка без Docker](docs/install.md): бинарники и сборка из исходников
+- [Развёртывание для LiteLLM](docs/deploy.md): Docker Compose, вики из Git без перезапуска
 - [Docker-образ](docs/docker.md)
 - [Инструменты](docs/tools.md)
 - [Эксплуатация](docs/operations.md): обновление вики, журналы, `report_gap`, прокси

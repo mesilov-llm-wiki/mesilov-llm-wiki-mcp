@@ -1,0 +1,13 @@
+# Доступ к репозиторию по HTTPS с токеном. Подключается через COMPOSE_FILE в .env.
+# Токен видит только git-sync.
+services:
+  git-sync:
+    environment:
+      GITSYNC_USERNAME: ${WIKI_GIT_USERNAME:?set WIKI_GIT_USERNAME in .env}
+      GITSYNC_PASSWORD_FILE: /run/secrets/git-token
+    secrets:
+      - git-token
+
+secrets:
+  git-token:
+    file: ./secrets/git-token

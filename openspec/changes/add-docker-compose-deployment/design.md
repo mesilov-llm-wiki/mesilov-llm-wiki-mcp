@@ -92,8 +92,7 @@
   `${VAR:?msg}` прерывает запуск, если переменная не задана.
 - `ports: "IP:HOST:CONTAINER"`. Без IP порт открывается на `0.0.0.0`.
 - `healthcheck` с `CMD` требует бинарник в образе. В образе MCP есть
-  только сервер, а у git-sync, судя по документации, есть HTTP-эндпоинт
-  без клиента. Поэтому health-проверки контейнеров не используем.
+  только сервер. В образе git-sync есть `curl` и coreutils (`Dockerfile.in`).
 
 **LiteLLM** ([mcp](https://docs.litellm.ai/docs/mcp),
 [mcp_config_reference](https://docs.litellm.ai/docs/mcp_config_reference),
@@ -127,43 +126,25 @@
 
 ## Decisions
 
-### `deploy/compose.yml`
+### `deploy/compose.yml` и override-файлы
 
-```yaml
-services:
-  git-sync:
-    image: registry.k8s.io/git-sync/git-sync:v4.8.1
-    user: "65533:65533"
-    restart: unless-stopped
-    environment:
-      GITSYNC_REPO: ${WIKI_REPO:?set WIKI_REPO in .env}
-      GITSYNC_REF: ${WIKI_REF:-HEAD}
-      GITSYNC_ROOT: /git
-      GITSYNC_LINK: current
-      GITSYNC_PERIOD: ${WIKI_SYNC_PERIOD:-60s}
-      GITSYNC_MAX_FAILURES: "-1"
-      GITSYNC_STALE_WORKTREE_TIMEOUT: 10m
-      GITSYNC_SSH_KEY_FILE: /run/secrets/git-ssh-key
-      GITSYNC_SSH_KNOWN_HOSTS_FILE: /run/secrets/git-known-hosts
-    secrets: [git-ssh-key, git-known-hosts]
-    volumes: [wiki:/git]
-  mcp:
-    image: ghcr.io/mesilov-llm-wiki/mcp:${MCP_VERSION:-0.2.0}
-    user: "65533:65533"
-    restart: unless-stopped
-    read_only: true
-    environment:
-      WIKI_ROOT: /git/current${WIKI_SUBDIR:-}
-      WIKI_NAME: ${WIKI_NAME:-wiki}
-      WIKI_ADDR: 0.0.0.0:8080
-    ports: ["${MCP_PUBLISH:-127.0.0.1}:${MCP_PORT:-8080}:8080"]
-    volumes: [wiki:/git:ro]
-volumes:
-  wiki: {}
-secrets:
-  git-ssh-key: {file: ./secrets/git-ssh-key}
-  git-known-hosts: {file: ./secrets/known_hosts}
-```
+Итоговые файлы — `deploy/compose.yml`, `deploy/compose.ssh.yml`,
+`deploy/compose.https.yml` и `deploy/.env.example`. Основное:
+
+- `compose.yml` работает с публичным репозиторием и не содержит секретов.
+  Доступ по SSH или HTTPS-токену добавляют override-файлы, которые
+  подключаются через `COMPOSE_FILE` в `.env`. Так секреты остаются
+  обязательными только там, где они нужны, а команда запуска не меняется:
+  `docker compose up -d`.
+- `git-sync`: `v4.8.1`, UID 65533, `GITSYNC_LINK=current`,
+  `GITSYNC_MAX_FAILURES=-1`, `GITSYNC_STALE_WORKTREE_TIMEOUT=10m`,
+  `GITSYNC_HTTP_BIND=127.0.0.1:8081` и healthcheck
+  `curl -fsS http://127.0.0.1:8081/` (`start_period: 10m`,
+  `start_interval: 1s`).
+- `mcp`: образ `${MCP_IMAGE}:${MCP_VERSION}`, UID 65533, `read_only`,
+  том `wiki:/git:ro`, `WIKI_ROOT=/git/current${WIKI_SUBDIR}`, порт
+  `${MCP_PUBLISH:-127.0.0.1}:${MCP_PORT:-8080}:8080`,
+  `depends_on: git-sync: condition: service_healthy`.
 
 - **Один путь `/git` в обоих контейнерах.** Ссылка и `.git`
   относительные (см. исходники), но одинаковый путь избавляет
@@ -176,19 +157,25 @@ secrets:
   или Git-сервера не останавливает синхронизацию. Пока git-sync
   повторяет попытки, ссылка остаётся на последней удачной ревизии,
   и MCP продолжает отдавать её.
-- **Старт до первой синхронизации.** MCP завершится, потому что
-  `/git/current` ещё нет, и `restart: unless-stopped` будет поднимать
-  его, пока ссылка не появится. Healthcheck для `depends_on` нельзя
-  сделать без бинарника-клиента в образах. Поведение и время до
-  готовности проверяются в задаче 1.2.
+- **Старт до первой синхронизации (задача 1.2).** Эндпоинт git-sync
+  отвечает 200 только после первой синхронизации, а `curl` в образе
+  позволяет сделать на нём healthcheck. MCP стартует по
+  `service_healthy`, поэтому нет цикла падений «cannot open wiki».
+  Если первая синхронизация не прошла за 10 минут, `up` завершается
+  ошибкой. Смоук-тест проверяет, что у MCP ноль перезапусков.
+  `start_interval` требует Docker Engine 25+.
 - **Ключ на хосте:** `secrets/git-ssh-key` с владельцем 65533 и правами
   `0400`, `secrets/known_hosts` из `ssh-keyscan <git-host>`. Это шаг
   в `docs/deploy.md`.
-- **Публичный репозиторий и HTTPS-токен.** Секреты в Compose нельзя
-  сделать необязательными. Выбор (override-файлы
-  `compose.https.yml` / `compose.public.yml`, заглушки или профили)
-  фиксируется в задаче 1.3. Для токена — `GITSYNC_USERNAME`,
-  `GITSYNC_PASSWORD_FILE` и секрет из файла или переменной окружения.
+- **Публичный репозиторий и HTTPS-токен (задача 1.3).** Выбраны
+  override-файлы (см. выше). Файловый секрет монтируется без смены
+  владельца, поэтому файл должен принадлежать UID 65533. git-sync
+  перечитывает файл токена перед каждой синхронизацией, даже для
+  `file://`. Смоук-тест подключает `compose.https.yml` с токеном
+  `65533:0400`: если secret не читается, синхронизация не пройдёт.
+  Ключ SSH монтируется тем же механизмом. OpenSSH проверяет права,
+  только если файл принадлежит текущему UID, а `0400` эту проверку
+  проходит.
 - **Адрес публикации.** По умолчанию loopback, чтобы скопированный
   `.env.example` ничего не открыл в сеть. Для LiteLLM оператор
   указывает внутренний IP хоста; файрвол пропускает на порт только
@@ -248,9 +235,11 @@ ops-репозитории; секреты не хранятся ни там, н
 1. Создаёт во временном каталоге bare-репозиторий с вики из
    `testdata/wiki`. git-sync читает его по `file:///repo` из
    смонтированного только для чтения каталога.
-2. Запускает `deploy/compose.yml` с тестовым override: репозиторий
-   без ssh, `WIKI_SYNC_PERIOD=1s`, `image:` проверяемого MCP, случайный
-   порт, уникальное имя проекта.
+2. Запускает `compose.yml` и `compose.https.yml` с тестовым override:
+   `file:///repo`, `safe.directory` через `GIT_CONFIG_*` (bare-репозиторий
+   принадлежит раннеру, а не UID 65533), токен `65533:0400`,
+   `WIKI_SYNC_PERIOD=1s`, проверяемый образ через `MCP_IMAGE` и
+   `MCP_VERSION`, свободный порт на `127.0.0.1`, уникальное имя проекта.
 3. Ждёт 200 от `/healthz` и проверяет исходный текст статьи. Делает
    запрос к `/mcp` с `Host: 192.0.2.10:8080` и проверяет, что защита
    Host не мешает обращению по IP хоста.

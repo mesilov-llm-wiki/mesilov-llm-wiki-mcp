@@ -6,3 +6,6 @@
 /coverage.out
 __pycache__/
 /.worktree/
+/deploy/.env
+/deploy/secrets/*
+!/deploy/secrets/README.md
