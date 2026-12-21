@@ -1,2 +1,2 @@
-llm-wiki-tests e670e019747b25d0c79822488e071ec8e7487f5b
+llm-wiki-tests 1fe4bebb04a006ca1d65ee4bc26bbee9a011dae8
 Hexlet c33a058bb084f3839fe71a820b5d27da046cc95e
