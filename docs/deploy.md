@@ -30,7 +30,9 @@ LiteLLM Proxy на периметре. Аутентификацию, права 
 
 ## Требования к хосту
 
-- Linux с Docker Engine 25 или новее и Compose v2.
+- Linux с Docker Engine 25 или новее и Compose v2. Для пробного запуска
+  подходит и Docker Desktop на macOS: комплект работает так же, а
+  замечание про `ufw` и iptables ниже к нему не относится.
 - Исходящий доступ к `ghcr.io`, `registry.k8s.io` и Git-серверу вики.
 - Входящий доступ к порту MCP только с адресов LiteLLM. Docker публикует
   порты через собственные правила iptables и обходит `ufw`, поэтому
@@ -84,7 +86,9 @@ LiteLLM Proxy на периметре. Аутентификацию, права 
 
 4. Для подключения LiteLLM укажите в `.env` внутренний IP хоста:
    `MCP_PUBLISH=10.0.0.5`. Не указывайте публичный адрес и `0.0.0.0`:
-   вики станет доступна всем без аутентификации.
+   вики станет доступна всем без аутентификации. Если менять адрес
+   на работающей установке, `docker compose up -d` пересоздаст контейнер
+   `mcp`, и сервер на несколько секунд станет недоступен.
 
 5. Запустите и проверьте:
 
@@ -93,6 +97,20 @@ LiteLLM Proxy на периметре. Аутентификацию, права 
    docker compose logs git-sync
    curl -i http://10.0.0.5:8080/healthz
    ```
+
+   Проверьте, что `/mcp` отдаёт инструменты вики. Сервер работает без
+   сессий, поэтому `initialize` перед запросом не нужен, но заголовки
+   `Accept` и `MCP-Protocol-Version` обязательны:
+
+   ```sh
+   curl -s http://10.0.0.5:8080/mcp \
+     -H 'Content-Type: application/json' \
+     -H 'Accept: application/json, text/event-stream' \
+     -H 'MCP-Protocol-Version: 2025-11-25' \
+     -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
+   ```
+
+   В ответе должны быть `wiki_overview`, `wiki_read` и `wiki_search`.
 
    `docker compose up -d` ждёт первой синхронизации: `mcp` стартует, когда
    healthcheck `git-sync` станет зелёным. Если синхронизация не удалась
@@ -135,7 +153,9 @@ curl -X POST "https://litellm.example.com/key/generate" \
 
 - **Вики.** Ничего делать не нужно: новые коммиты появляются в течение
   периода опроса. Текущая ревизия:
-  `docker compose exec git-sync readlink /git/current`.
+  `docker compose exec git-sync readlink /git/current`. Команда выводит
+  относительный путь `.worktrees/<sha>`, ревизия — его последний
+  компонент.
 - **Сервер.** Поменяйте `MCP_VERSION`, затем выполните
   `docker compose pull && docker compose up -d`. Том с вики сохраняется.
   Сверьте шаблон с `deploy/` нового тега.
@@ -151,4 +171,17 @@ curl -X POST "https://litellm.example.com/key/generate" \
 | `Permission denied` к ключу или токену | Файл в `deploy/secrets/` не принадлежит UID 65533 |
 | `Host key verification failed` | В `secrets/known_hosts` нет ключа Git-сервера |
 | LiteLLM не подключается | `MCP_PUBLISH` остался `127.0.0.1` или файрвол не пускает адрес LiteLLM |
-| Новые коммиты не видны | Не та ветка в `WIKI_REF` или `WIKI_SUBDIR` указывает не туда |
+| Новые коммиты не видны, в `docker compose logs git-sync` повторяется `error syncing repo, will retry` | Git-сервер недоступен. Сервер продолжает отдавать последнюю удачную ревизию, а `git-sync` остаётся `healthy`: его healthcheck отражает только первую синхронизацию. После восстановления опрос продолжится сам |
+| Новые коммиты не видны, ошибок в логах нет | Не та ветка в `WIKI_REF` или `WIKI_SUBDIR` указывает не туда |
+
+Успешный опрос без новых коммитов git-sync в журнал не пишет. Поэтому
+после сбоя восстановление видно по тому, что новые ошибки перестали
+появляться, а точнее — по времени последнего fetch, которое обновляется
+каждый период опроса:
+
+```sh
+docker compose exec git-sync stat -c %y /git/.git/FETCH_HEAD
+```
+
+Следующий новый коммит в ветке вики даст в журнале запись
+`updated successfully`.
