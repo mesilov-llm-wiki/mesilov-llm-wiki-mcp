@@ -7,8 +7,15 @@
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-22
+
 ### Added
 
+- Комплект развёртывания `deploy/` для Docker Compose: git-sync забирает
+  вики из Git-репозитория, сервер видит новые коммиты без перезапуска,
+  а при недоступном Git-сервере отдаёт последнюю удачную ревизию.
+  Инструкция с подключением LiteLLM Proxy и ограничением ключей —
+  `docs/deploy.md`.
 - Журнал изменений `CHANGELOG.md`.
 
 ### Changed
@@ -17,6 +24,11 @@
   пользователя `65532:65532`, а не от root. Без `--user` вики должна быть
   доступна «прочим» на чтение, а каталог журнала `report_gap` — UID 65532
   на запись. Иначе запускайте с `--user "$(id -u):$(id -g)"`.
+
+## [0.1.1] - 2026-12-21
+
+### Changed
+
 - Политика чтения разрешает кавычки только вокруг текста, скопированного
   из вики символ в символ. Пересказ, изменённые словоформы и переставленные
   слова в кавычки не берутся.
@@ -79,5 +91,7 @@
   ошибку до восстановления OKF.
 - Встроенной аутентификации нет: доступ ограничивайте сетью или прокси.
 
-[Unreleased]: https://github.com/mesilov-llm-wiki/mesilov-llm-wiki-mcp/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/mesilov-llm-wiki/mesilov-llm-wiki-mcp/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/mesilov-llm-wiki/mesilov-llm-wiki-mcp/releases/tag/v0.2.0
+[0.1.1]: https://github.com/mesilov-llm-wiki/mesilov-llm-wiki-mcp/releases/tag/v0.1.1
 [0.1.0]: https://github.com/mesilov-llm-wiki/mesilov-llm-wiki-mcp/releases/tag/v0.1.0

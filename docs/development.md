@@ -24,12 +24,12 @@ python3 scripts/test_jtbd.py
 файла встраиваются в бинарник через `go:embed`. Сервер не читает правила
 из обслуживаемой вики, в том числе из `.agents/skills/`.
 
-Общий файл политики в `llm-wiki-skill` ещё не опубликован
-([llm-wiki-skill#61](https://github.com/mesilov-llm-wiki/llm-wiki-skill/issues/61)).
-Поэтому `v0.1.0` встраивает собственную редакцию по списку правил из этой
-задачи. Файл `internal/server/reading-policy.source` указывает
-`origin: local` и ссылку на задачу. Переход на файл навыка запланирован
-на `v0.2.0` ([#2](https://github.com/mesilov-llm-wiki/mesilov-llm-wiki-mcp/issues/2)).
+Сервер встраивает собственную редакцию политики по списку правил из
+[llm-wiki-skill#61](https://github.com/mesilov-llm-wiki/llm-wiki-skill/issues/61).
+Файл `internal/server/reading-policy.source` указывает `origin: local` и
+ссылку на задачу. Общий файл в навыке уже есть, но в нём пока нет правила
+о дословных цитатах, поэтому переход на него запланирован на `v0.3.0`
+([#2](https://github.com/mesilov-llm-wiki/mesilov-llm-wiki-mcp/issues/2)).
 
 Для перехода скопируйте файл из проверенного коммита навыка и запишите
 источник. Перед каждой пересборкой сверяйте байты:
