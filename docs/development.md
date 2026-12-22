@@ -86,7 +86,11 @@ GitHub Releases и образ `ghcr.io/mesilov-llm-wiki/mcp`. Для `v0.1.0` о
    пустой `[Unreleased]`.
 2. Обновите ссылки внизу файла: `[Unreleased]` сравнивает `vX.Y.Z...HEAD`,
    `[X.Y.Z]` ведёт на страницу выпуска.
-3. Влейте это изменение в `main` и ставьте тег на получившийся коммит.
+3. Поставьте `X.Y.Z` в примеры: образ в `docs/docker.md`, `--branch vX.Y.Z`
+   в `docs/deploy.md` и `MCP_VERSION` в `deploy/compose.yml` и
+   `deploy/.env.example`. `scripts/test_distribution.py` проверяет, что
+   версии совпадают.
+4. Влейте это изменение в `main` и ставьте тег на получившийся коммит.
 
 Выпуск создаётся с автоматическими заметками GitHub. После публикации
 замените их разделом журнала:
