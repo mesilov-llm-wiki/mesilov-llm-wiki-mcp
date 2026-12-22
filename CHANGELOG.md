@@ -18,6 +18,15 @@
   через `service_healthy`. Обновляйте шаблон вместе с `MCP_VERSION`:
   с образом 0.2.0 и старше сервис всегда будет `unhealthy`.
 
+### Changed
+
+- **Несовместимо:** `deploy/compose.yml` больше не публикует порт MCP
+  на хосте, это делает новый файл `deploy/compose.publish.yml`. Если LiteLLM
+  работает на другом хосте, при обновлении шаблона добавьте
+  `:compose.publish.yml` в `COMPOSE_FILE`, иначе он потеряет доступ. Для
+  LiteLLM на том же Docker-хосте порт не нужен, схема описана
+  в `docs/deploy.md`.
+
 ### Fixed
 
 - Пример LiteLLM в `docs/deploy.md` включает `forward_client_meta`: без этой
