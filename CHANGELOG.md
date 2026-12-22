@@ -7,6 +7,12 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Пример LiteLLM в `docs/deploy.md` включает `forward_client_meta`: без этой
+  настройки прокси отбрасывал `question_id`, и вызовы одного вопроса
+  в журнале было не связать.
+
 ## [0.2.0] - 2026-12-22
 
 ### Added
