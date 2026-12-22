@@ -59,6 +59,7 @@ class DistributionTest(unittest.TestCase):
         self.assertEqual(mcp["ports"], ["${MCP_PUBLISH:-127.0.0.1}:${MCP_PORT:-8080}:8080"])
         self.assertTrue(mcp["environment"]["WIKI_ROOT"].startswith("/git/current"))
         self.assertNotIn("ports", sync)
+        self.assertEqual(mcp["healthcheck"]["test"], ["CMD", "/llm-wiki-mcp", "--healthcheck"])
         env = (ROOT / "deploy/.env.example").read_text()
         self.assertRegex(env, r"(?m)^MCP_PUBLISH=127\.0\.0\.1$")
         for name in ["compose.yml", "compose.ssh.yml", "compose.https.yml"]:

@@ -72,6 +72,7 @@ stdio — клиент сам запускает контейнер:
 | `--allow-any-host` | `WIKI_ALLOW_ANY_HOST` | `false`, защита Host включена |
 | `--report-gaps` | `WIKI_REPORT_GAPS` | `false` |
 | `--gap-log` | `WIKI_GAP_LOG` | обязателен при `--report-gaps` |
+| `--healthcheck` | нет | проверить работающий сервер и выйти, см. [docs/docker.md](docs/docker.md#проверка-здоровья) |
 
 ## Документация
 

@@ -26,6 +26,9 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	if cfg.HealthCheck {
+		return healthcheck(cfg.Addr, healthTimeout)
+	}
 	index := &search.Index{}
 	defer index.Close()
 	opts := server.Options{Root: cfg.Root, Name: cfg.Name, Description: cfg.Description, Logs: os.Stderr, Searcher: index}

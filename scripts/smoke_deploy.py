@@ -64,6 +64,15 @@ def healthz(base):
         return getattr(err, "code", None) or type(err).__name__
 
 
+def wait_health(cid, want, timeout=90):
+    started = time.monotonic()
+    while (status := run("docker", "inspect", "-f", "{{.State.Health.Status}}", cid)) != want:
+        if time.monotonic() - started > timeout:
+            raise RuntimeError(f"mcp is {status}, expected {want}")
+        time.sleep(0.5)
+    print(f"{want} {time.monotonic() - started:.1f}s after push")
+
+
 def give_to_sync_user(path):
     path.chmod(0o400)
     if os.geteuid() == 0:
@@ -72,7 +81,7 @@ def give_to_sync_user(path):
         run("sudo", "-n", "chown", f"{SYNC_UID}:{SYNC_UID}", str(path))
 
 
-def prepare(work):
+def prepare(work, image):
     work.chmod(0o755)
     bare, clone = work / "repo.git", work / "clone"
     run("git", "init", "-q", "--bare", "-b", "main", str(bare))
@@ -99,6 +108,13 @@ services:
       GITSYNC_GIT_CONFIG: "safe.directory:*"
     volumes:
       - {bare}:/repo:ro
+  dependent:
+    image: {image}
+    profiles: [dependent]
+    command: ["--healthcheck", "--addr", "mcp:8080"]
+    depends_on:
+      mcp:
+        condition: service_healthy
 secrets:
   git-token:
     file: {token}
@@ -114,7 +130,7 @@ def free_port():
 
 
 def check(image, work):
-    bare, clone = prepare(work)
+    bare, clone = prepare(work, image)
     name, tag = image.rsplit(":", 1)
     env = dict(os.environ, COMPOSE_PROJECT_NAME="smoke-deploy-" + uuid.uuid4().hex[:8],
                WIKI_REPO="file:///repo", WIKI_REF="main", WIKI_SYNC_PERIOD="1s",
@@ -125,7 +141,10 @@ def check(image, work):
                "-f", str(work / "override.yml")]
     try:
         started = time.monotonic()
-        run(*compose, "up", "-d", env=env)
+        # The dependent service asks once, so it succeeds only if Compose
+        # started it after mcp was ready.
+        run(*compose, "run", "--rm", "dependent", env=env)
+        run(*compose, "up", "-d", "--wait", env=env)
         base = None
         while time.monotonic() - started < 120:
             try:
@@ -149,6 +168,7 @@ def check(image, work):
         assert "error" in hidden or hidden["result"].get("isError"), hidden
 
         cid = run(*compose, "ps", "-q", "mcp", env=env)
+        assert run("docker", "inspect", "-f", "{{.State.Health.Status}}", cid) == "healthy"
         before = run("docker", "inspect", "-f", "{{.State.StartedAt}} {{.RestartCount}}", cid)
         assert before.endswith(" 0"), f"MCP restarted before the first sync: {before}"
         assert run("docker", "inspect", "-f", "{{.HostConfig.ReadonlyRootfs}}", cid) == "true"
@@ -184,6 +204,26 @@ def check(image, work):
         assert not bad, f"/healthz answered {bad[:5]} during the switch"
         hits = json.dumps(call(base, "wiki_search", {"query": word}), ensure_ascii=False)
         assert ARTICLE in hits, hits
+
+        index = clone / "index.md"
+        good = index.read_text()
+        assert "okf_version" in good
+        index.write_text(good.replace("okf_version", "no_version"))
+        git(clone, "commit", "-q", "-am", "break OKF")
+        git(clone, "push", "-q", str(bare), "main")
+        wait_health(cid, "unhealthy")
+        assert healthz(base) == 503
+        try:
+            run(*compose, "run", "--rm", "dependent", env=env)
+        except RuntimeError as err:
+            assert "unhealthy" in str(err), err
+        else:
+            raise AssertionError("dependent service started while mcp was unhealthy")
+        index.write_text(good)
+        git(clone, "commit", "-q", "-am", "restore OKF")
+        git(clone, "push", "-q", str(bare), "main")
+        wait_health(cid, "healthy")
+
         assert run(*compose, "ps", "-q", "mcp", env=env) == cid
         assert run("docker", "inspect", "-f", "{{.State.StartedAt}} {{.RestartCount}}", cid) == before
     except BaseException:
@@ -196,4 +236,4 @@ def check(image, work):
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
         check(sys.argv[1], Path(tmp))
-    print("Deploy kit, git-sync delivery, token secret, loopback publish and Host check OK")
+    print("Deploy kit, git-sync delivery, health states, token secret, loopback publish and Host check OK")

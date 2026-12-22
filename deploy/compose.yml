@@ -40,6 +40,14 @@ services:
       WIKI_NAME: ${WIKI_NAME:-wiki}
       WIKI_DESCRIPTION: ${WIKI_DESCRIPTION:-}
       WIKI_ADDR: 0.0.0.0:8080
+    # В образе нет curl, /healthz опрашивает сам бинарник. Нужен образ новее 0.2.0.
+    healthcheck:
+      test: ["CMD", "/llm-wiki-mcp", "--healthcheck"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+      start_interval: 1s
     ports:
       - "${MCP_PUBLISH:-127.0.0.1}:${MCP_PORT:-8080}:8080"
     volumes:

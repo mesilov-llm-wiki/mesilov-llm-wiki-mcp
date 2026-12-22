@@ -12,6 +12,11 @@
 - `docs/deploy.md`: подключение DeepSeek Harness через LiteLLM и настройка
   `drop_params` для моделей z.ai. `docs/compatibility.md`: результаты
   приёмки LiteLLM v1.114.2 и DeepSeek Harness 0.3.0-rc.4.
+- Флаг `--healthcheck`: бинарник проверяет `/healthz` работающего сервера
+  и завершается с кодом 0 или 1. В комплекте `deploy/` сервис `mcp` теперь
+  показывает `healthy` или `unhealthy`, и другие сервисы могут ждать его
+  через `service_healthy`. Обновляйте шаблон вместе с `MCP_VERSION`:
+  с образом 0.2.0 и старше сервис всегда будет `unhealthy`.
 
 ### Fixed
 
