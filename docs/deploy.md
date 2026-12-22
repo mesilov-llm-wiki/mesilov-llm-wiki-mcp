@@ -155,6 +155,44 @@ curl -X POST "https://litellm.example.com/key/generate" \
 Защита Host у сервера срабатывает только на loopback-адресах, поэтому
 `--allow-any-host` для обращений по IP хоста не нужен.
 
+## Подключение DeepSeek Harness
+
+DeepSeek Harness (DSH) подключается не к серверу, а к LiteLLM, через
+плагин `@deepseek-ai/dsh-mcp-client`. Пример слоя настроек для `--patch`,
+проверен с DSH 0.3.0-rc.4 и LiteLLM v1.114.2:
+
+```yaml
+- insert:
+    - id: team-mcp
+      name: '@deepseek-ai/dsh-mcp-client'
+      config:
+        serverName: team
+        transport: streamable-http
+        url: https://litellm.example.com/mcp
+        headers:
+          x-litellm-api-key: !!js "'Bearer ' + process.env.TEAM_KEY"
+```
+
+По адресу `/mcp` LiteLLM отдаёт инструменты всех серверов, доступных
+ключу. DSH добавляет к имени свой префикс, поэтому инструмент выглядит
+как `mcp__team__team_wiki-wiki_search`. Эти имена нужны, если вы
+ограничиваете набор инструментов агента. Инструкции сервера DSH
+добавляет в системный промпт.
+
+Если модель обслуживает z.ai, включите в `config.yaml` LiteLLM:
+
+```yaml
+litellm_settings:
+  drop_params: true
+```
+
+DSH передаёт параметр `store`, которого у z.ai нет. Без этой настройки
+LiteLLM отвечает на запрос ошибкой 400.
+
+DSH 0.3.0-rc.4 не отправляет `_meta` в `tools/call`, поэтому вызовы
+одного вопроса в журнале сервера не связать даже с
+`forward_client_meta: true`.
+
 ## Обновление
 
 - **Вики.** Ничего делать не нужно: новые коммиты появляются в течение
