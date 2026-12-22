@@ -7,6 +7,12 @@
 
 ## [Unreleased]
 
+### Added
+
+- `docs/deploy.md`: подключение DeepSeek Harness через LiteLLM и настройка
+  `drop_params` для моделей z.ai. `docs/compatibility.md`: результаты
+  приёмки LiteLLM v1.114.2 и DeepSeek Harness 0.3.0-rc.4.
+
 ### Fixed
 
 - Пример LiteLLM в `docs/deploy.md` включает `forward_client_meta`: без этой

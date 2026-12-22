@@ -13,8 +13,18 @@ Go SDK v1.9.1 объявляет версии MCP 2026-07-28, 2025-11-25, 2025-0
 | TypeScript SDK 1.32.3 | В обзоре все 24 700 символов индекса. Проверены поиск, сноска, обратная ссылка, пакет из двух статей и метаданные XLSX |
 | Go SDK v1.9.1 | На локальной выборке дополнительно проверены транспорт в памяти, подмена корня на HTTP и stdio, запись ID вопроса |
 | Claude Code 2.1.353 (stdio) | Сессия `claude -p` видит только три инструмента вики. При объявленной `outputSchema` Claude Code передаёт модели только `structuredContent`, поэтому текст блоков повторяется в `structuredContent.content`. Проверено прогоном J17-01 через `scripts/jtbd.py` |
+| LiteLLM Proxy v1.114.2 (HTTP) | Сервер 0.2.0. Инструкции при подключении доходят с отличием в один символ (3879 вместо 3880). Описания, `inputSchema`, аннотации и `outputSchema` `wiki_read` совпадают с прямым подключением. Текстовые блоки, их число и порядок совпадают для всех трёх инструментов. `structuredContent` `wiki_read` совпадает, кроме времени оценки `okf_scan.now`. `question_id` из `_meta` доходит только с `forward_client_meta: true`. Ключ без прав на MCP инструментов не видит, прямой вызов отклонён |
+| DeepSeek Harness 0.3.0-rc.4 через LiteLLM v1.114.2 | Видит инструменты с двойным префиксом, например `mcp__team__hexlet_wiki-wiki_search`. Инструкции сервера попадают в системный промпт, вызов возвращает результат. `_meta` в `tools/call` клиент не отправляет, поэтому `question_id` не передаётся. Проверено с заглушкой вместо модели |
+
+Строки LiteLLM и DeepSeek Harness проверены на стенде
+[llm-wiki-demo-team](https://github.com/mesilov-llm-wiki/llm-wiki-demo-team)
+на том же снимке Hexlet. Ответы настоящей модели через эту связку
+систематически не проверены. Отдельные наблюдения с `glm-5.3-flash` —
+в [#26](https://github.com/mesilov-llm-wiki/mesilov-llm-wiki-mcp/issues/26)
+и [#27](https://github.com/mesilov-llm-wiki/mesilov-llm-wiki-mcp/issues/27).
+Подключение DeepSeek Harness — в [deploy.md](deploy.md#подключение-deepseek-harness).
 
 Один запрос `отчёт по SMM` с TypeScript SDK по HTTP занял 243 мс,
 из них 230 мс на сервере. Это отдельное наблюдение. Поведение модели,
-конкретного прокси и других клиентов требует отдельной приёмки.
-Чек-лист проверки прокси — в [operations.md](operations.md#прокси-litellm-не-проверено).
+других версий прокси и других клиентов требует отдельной приёмки.
+Чек-лист проверки прокси — в [operations.md](operations.md#прокси-litellm).
