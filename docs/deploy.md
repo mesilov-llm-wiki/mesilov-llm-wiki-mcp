@@ -129,7 +129,13 @@ mcp_servers:
     url: "http://10.0.0.5:8080/mcp"
     transport: "http"
     description: "Вики команды"
+    forward_client_meta: true
 ```
+
+`forward_client_meta` передаёт серверу `question_id` клиента. Без неё LiteLLM
+молча отбрасывает его, и вызовы одного вопроса в журнале не связать. Настройка
+есть в LiteLLM начиная с v1.114.0. Ограничения — в
+[operations.md](operations.md#прокси-litellm).
 
 **По умолчанию LiteLLM открывает MCP-сервер всем ключам.** Ограничьте
 доступ через `object_permission` ключа или команды:
