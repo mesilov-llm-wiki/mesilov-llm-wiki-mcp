@@ -120,9 +120,19 @@ func TestStructuredContentCarriesText(t *testing.T) {
 // The first acceptance run chose wrong reasons or logged clarification
 // requests; the memo names each case the spec lists.
 func TestGapInstructions(t *testing.T) {
-	for _, rule := range []string{"clarif", "passing mention", "specific detail", "stale_after", "re-check note", "do not resolve", "once"} {
+	for _, rule := range []string{"calling the report_gap tool before you write your final answer", "does not record it", "clarif", "passing mention", "specific detail", "stale_after", "re-check note", "do not resolve", "once"} {
 		if !strings.Contains(gapInstructions, rule) {
 			t.Errorf("gap instructions lack %q", rule)
 		}
+	}
+	c := connect(t, testwiki.Copy(t), io.Discard, io.Discard)
+	list, err := c.ListTools(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(list.Tools, func(tool *mcp.Tool) bool {
+		return tool.Name == "report_gap" && tool.Description == gapInstructions
+	}) {
+		t.Error("report_gap description differs from the instructions")
 	}
 }
