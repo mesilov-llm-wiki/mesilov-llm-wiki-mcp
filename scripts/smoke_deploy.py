@@ -101,6 +101,34 @@ services:
     assert config["secrets"]["git-token"]["file"] == str(DEPLOY / "secrets/git-token"), config["secrets"]
 
 
+def check_gaps(compose, env, base):
+    """Turn on the gap log, then read, keep and clear it as docs/deploy.md says."""
+    compose = [*compose, "-f", str(DEPLOY / "compose.gaps.yml")]
+
+    def report(question):
+        text(call(base, "report_gap", {"question": question, "reason": "not_found"}))
+
+    def questions():
+        # The image has no shell: the log leaves the container as a tar stream.
+        out = run("bash", "-o", "pipefail", "-c", '"$@" cp mcp:/logs/gaps.jsonl - | tar -xO', "bash", *compose, env=env)
+        return [json.loads(line)["question"] for line in out.splitlines()]
+
+    run(*compose, "up", "-d", "--wait", env=env)
+    report("first")
+    assert questions() == ["first"]
+    run(*compose, "up", "-d", "--wait", "--force-recreate", "mcp", env=env)
+    report("second")
+    assert questions() == ["first", "second"]
+
+    run(*compose, "stop", "mcp", env=env)
+    assert questions() == ["first", "second"]
+    run(*compose, "rm", "-f", "mcp", env=env)
+    run("docker", "volume", "rm", env["COMPOSE_PROJECT_NAME"] + "_logs")
+    run(*compose, "up", "-d", "--wait", env=env)
+    report("third")
+    assert questions() == ["third"]
+
+
 def give_to_sync_user(path):
     path.chmod(0o400)
     if os.geteuid() == 0:
@@ -268,14 +296,21 @@ def check(image, work):
 
         assert run(*compose, "ps", "-q", "mcp", env=env) == cid
         assert run("docker", "inspect", "-f", "{{.State.StartedAt}} {{.RestartCount}}", cid) == before
+
+        volumes = run("docker", "volume", "ls", "-q", "--filter",
+                      "label=com.docker.compose.project=" + env["COMPOSE_PROJECT_NAME"]).split()
+        assert volumes == [env["COMPOSE_PROJECT_NAME"] + "_wiki"], volumes
+        check_gaps(compose, env, base)
     except BaseException:
         print(run(*compose, "logs", "--no-color", "--tail", "80", env=env), file=sys.stderr)
         raise
     finally:
+        # With the gap log file, so that down also removes its volume.
+        compose += ["-f", str(DEPLOY / "compose.gaps.yml")]
         subprocess.run([*compose, "down", "-v", "--remove-orphans"], env=env, capture_output=True, timeout=120)
 
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
         check(sys.argv[1], Path(tmp))
-    print("Deploy kit, git-sync delivery, health states, closed port, include, token secret, loopback publish and Host check OK")
+    print("Deploy kit, git-sync delivery, health states, closed port, include, gap log, token secret, loopback publish and Host check OK")

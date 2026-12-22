@@ -39,7 +39,8 @@ class DistributionTest(unittest.TestCase):
         self.assertIn("CGO_ENABLED=0", data)
         runtime = data.split("FROM scratch\n")[1]
         self.assertEqual([line for line in runtime.splitlines() if line.startswith("COPY")],
-                         ["COPY --from=build /out/llm-wiki-mcp /llm-wiki-mcp"])
+                         ["COPY --from=build /out/llm-wiki-mcp /llm-wiki-mcp",
+                          "COPY --from=build --chown=65532:65533 /out/dirs/ /"])
         self.assertNotIn("RUN ", runtime)
         self.assertEqual([line for line in runtime.splitlines() if line.startswith("USER")],
                          ["USER 65532:65532"])
@@ -63,9 +64,17 @@ class DistributionTest(unittest.TestCase):
         self.assertNotIn("ports", sync)
         self.assertEqual(mcp["healthcheck"]["test"], ["CMD", "/llm-wiki-mcp", "--healthcheck"])
         env = (ROOT / "deploy/.env.example").read_text()
-        self.assertNotRegex(env, r"(?m)^COMPOSE_FILE=.*publish")
+        self.assertNotRegex(env, r"(?m)^COMPOSE_FILE=.*(publish|gaps)")
+        self.assertFalse([k for k in mcp["environment"] if "GAP" in k])
+        self.assertEqual(set(base["volumes"]), {"wiki"})
+        gaps = self.compose("compose.gaps.yml")
+        self.assertEqual(gaps["services"], {"mcp": {
+            "environment": {"WIKI_REPORT_GAPS": "true", "WIKI_GAP_LOG": "/logs/gaps.jsonl"},
+            "volumes": ["logs:/logs"]}})
+        self.assertEqual(set(gaps["volumes"]), {"logs"})
         self.assertNotRegex(env, r"(?m)^MCP_PUBLISH=")
-        for name in ["compose.yml", "compose.ssh.yml", "compose.https.yml", "compose.publish.yml"]:
+        for name in ["compose.yml", "compose.ssh.yml", "compose.https.yml", "compose.publish.yml",
+                     "compose.gaps.yml"]:
             services = self.compose(name)["services"]
             self.assertEqual(set(services) - {"git-sync", "mcp"}, set(), name)
             mcp = services.get("mcp", {})
