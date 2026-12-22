@@ -40,6 +40,8 @@ class DistributionTest(unittest.TestCase):
         self.assertEqual([line for line in runtime.splitlines() if line.startswith("COPY")],
                          ["COPY --from=build /out/llm-wiki-mcp /llm-wiki-mcp"])
         self.assertNotIn("RUN ", runtime)
+        self.assertEqual([line for line in runtime.splitlines() if line.startswith("USER")],
+                         ["USER 65532:65532"])
 
     def compose(self, name):
         return yaml.load((ROOT / "deploy" / name).read_text(), Loader=yaml.BaseLoader)
