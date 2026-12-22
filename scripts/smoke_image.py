@@ -22,13 +22,14 @@ def snapshot(root):
 
 
 @contextmanager
-def serve(image, root, logs=None):
+def serve(image, root, logs=None, as_host_user=True):
     mounts = ["-v", f"{root}:/wiki:ro"]
     args = ["--wiki", "/wiki", "--addr", "0.0.0.0:8080"]
     if logs:
         mounts += ["-v", f"{logs}:/logs"]
         args += ["--report-gaps", "--gap-log", "/logs/gaps.jsonl"]
-    cid = docker("run", "-d", "--read-only", "--user", f"{os.getuid()}:{os.getgid()}",
+    user = ["--user", f"{os.getuid()}:{os.getgid()}"] if as_host_user else []
+    cid = docker("run", "-d", "--read-only", *user,
                  "-p", "127.0.0.1::8080", *mounts, image, *args)
     try:
         base = "http://" + docker("port", cid, "8080/tcp")
@@ -74,6 +75,7 @@ def check_layer(image, work):
 
 def check(image, root, work):
     check_layer(image, work)
+    assert docker("inspect", "--format", "{{.Config.User}}", image) == "65532:65532"
     missing = subprocess.run(["docker", "run", "--rm", image, "--wiki", "/wiki"],
                              capture_output=True, timeout=20)
     assert missing.returncode == 1 and b"cannot open wiki" in missing.stderr, missing
@@ -92,7 +94,16 @@ def check(image, root, work):
     logs.mkdir()
     (other / "knowledge").mkdir(parents=True)
     (other / "index.md").write_text('---\nokf_version: "0.3"\n---\n# Other wiki\n')
+    (other / "knowledge/note.md").write_text("# Note\n\nReadable without --user.\n")
+    # Without --user the image runs as 65532, so the wiki must be readable by others.
+    for path in [other, *other.rglob("*")]:
+        path.chmod(0o755 if path.is_dir() else 0o644)
     before = snapshot(other)
+    with serve(image, other, as_host_user=False) as url:
+        overview = rpc(url, "tools/call", name="wiki_overview", arguments={})
+        assert "# Other wiki" in overview["content"][0]["text"]
+        page = rpc(url, "tools/call", name="wiki_read", arguments={"path": "knowledge/note.md"})
+        assert any("Readable without --user." in c["text"] for c in page["content"])
     with serve(image, other, logs) as url:
         overview = rpc(url, "tools/call", name="wiki_overview", arguments={})
         assert "# Other wiki" in overview["content"][0]["text"]
@@ -105,4 +116,4 @@ def check(image, root, work):
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
         check(sys.argv[1], Path(sys.argv[2]).resolve(strict=True), Path(tmp))
-    print("Image, startup, MCP, read-only mounts and gap storage OK")
+    print("Image, non-root user, startup, MCP, read-only mounts and gap storage OK")
