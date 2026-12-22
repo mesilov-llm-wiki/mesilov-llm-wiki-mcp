@@ -132,4 +132,4 @@ def check(image, root, work):
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
         check(sys.argv[1], Path(sys.argv[2]).resolve(strict=True), Path(tmp))
-    print("Image, non-root user, startup, MCP, read-only mounts gap storage and log volume OK")
+    print("Image, non-root user, startup, MCP, read-only mounts, gap storage and log volume OK")

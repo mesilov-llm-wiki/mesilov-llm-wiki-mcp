@@ -1,0 +1,14 @@
+# Журнал пробелов: инструмент report_gap пишет в том logs вопросы, на которые
+# вики не ответила. Подключается через COMPOSE_FILE в .env. Описание:
+# docs/deploy.md. Нужен образ новее 0.2.0: в нём есть каталог /logs с правами
+# для UID 65533, новый том их наследует.
+services:
+  mcp:
+    environment:
+      WIKI_REPORT_GAPS: "true"
+      WIKI_GAP_LOG: /logs/gaps.jsonl
+    volumes:
+      - logs:/logs
+
+volumes:
+  logs: {}
