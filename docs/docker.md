@@ -7,7 +7,7 @@
 ```sh
 docker run --rm --user "$(id -u):$(id -g)" -p 127.0.0.1:8080:8080 \
   -v "$PWD/wiki:/wiki:ro" \
-  ghcr.io/mesilov-llm-wiki/mcp:0.1.0 --wiki /wiki --addr 0.0.0.0:8080
+  ghcr.io/mesilov-llm-wiki/mcp:0.2.0 --wiki /wiki --addr 0.0.0.0:8080
 ```
 
 ## Что учитывать
@@ -52,7 +52,7 @@ docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges \
 docker run --rm --user "$(id -u):$(id -g)" -p 127.0.0.1:8080:8080 \
   -v "$PWD/wiki:/wiki:ro" \
   -e WIKI_ROOT=/wiki -e WIKI_ADDR=0.0.0.0:8080 -e WIKI_NAME=team \
-  ghcr.io/mesilov-llm-wiki/mcp:0.1.0
+  ghcr.io/mesilov-llm-wiki/mcp:0.2.0
 ```
 
 ## Журнал пробелов
@@ -64,7 +64,7 @@ docker run --rm --user "$(id -u):$(id -g)" -p 127.0.0.1:8080:8080 \
 mkdir -p logs
 docker run --rm --user "$(id -u):$(id -g)" -p 127.0.0.1:8080:8080 \
   -v "$PWD/wiki:/wiki:ro" -v "$PWD/logs:/logs" \
-  ghcr.io/mesilov-llm-wiki/mcp:0.1.0 --wiki /wiki --addr 0.0.0.0:8080 \
+  ghcr.io/mesilov-llm-wiki/mcp:0.2.0 --wiki /wiki --addr 0.0.0.0:8080 \
   --report-gaps --gap-log /logs/gaps.jsonl
 ```
 
@@ -73,7 +73,7 @@ docker run --rm --user "$(id -u):$(id -g)" -p 127.0.0.1:8080:8080 \
 Клиент сам запускает контейнер. Флаг `-i` обязателен, порт не нужен.
 
 ```json
-{"mcpServers":{"team":{"command":"docker","args":["run","-i","--rm","-v","/srv/team:/wiki:ro","ghcr.io/mesilov-llm-wiki/mcp:0.1.0","--transport","stdio","--wiki","/wiki"]}}}
+{"mcpServers":{"team":{"command":"docker","args":["run","-i","--rm","-v","/srv/team:/wiki:ro","ghcr.io/mesilov-llm-wiki/mcp:0.2.0","--transport","stdio","--wiki","/wiki"]}}}
 ```
 
 ## Обновление вики

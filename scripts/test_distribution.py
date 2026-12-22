@@ -1,5 +1,6 @@
 """Offline distribution checks. No registry or GitHub credentials required."""
 import pathlib
+import re
 import subprocess
 import unittest
 
@@ -66,6 +67,16 @@ class DistributionTest(unittest.TestCase):
             mcp = services.get("mcp", {})
             self.assertNotIn("secrets", mcp, name)
             self.assertFalse([k for k in mcp.get("environment", {}) if k.startswith("GITSYNC_")], name)
+
+    def test_example_versions(self):
+        compose = (ROOT / "deploy/compose.yml").read_text()
+        version = re.search(r"\$\{MCP_VERSION:-(\d+\.\d+\.\d+)\}", compose).group(1)
+        env = (ROOT / "deploy/.env.example").read_text()
+        self.assertEqual(re.findall(r"(?m)^MCP_VERSION=(.+)$", env), [version])
+        deploy = (ROOT / "docs/deploy.md").read_text()
+        self.assertEqual(set(re.findall(r"--branch v(\S+)", deploy)), {version})
+        docker = (ROOT / "docs/docker.md").read_text()
+        self.assertEqual(set(re.findall(r"ghcr\.io/mesilov-llm-wiki/mcp:([\w.-]+)", docker)), {version})
 
 
 if __name__ == "__main__":
