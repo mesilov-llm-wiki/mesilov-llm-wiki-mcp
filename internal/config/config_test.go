@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/mesilov-llm-wiki/mesilov-llm-wiki-mcp/internal/testwiki"
@@ -42,6 +43,33 @@ func TestParse(t *testing.T) {
 		}
 	}
 }
+
+func TestParseHealthCheck(t *testing.T) {
+	env := map[string]string{"WIKI_REPORT_GAPS": "bad"}
+	get := func(k string) string { return env[k] }
+	for _, tc := range []struct {
+		env, want string
+		args      []string
+	}{
+		{"", "127.0.0.1:8080", nil},
+		{"0.0.0.0:9000", "0.0.0.0:9000", nil},
+		{"0.0.0.0:9000", ":9100", []string{"--addr", ":9100"}},
+	} {
+		env["WIKI_ADDR"] = tc.env
+		cfg, err := Parse(append([]string{"--healthcheck"}, tc.args...), get)
+		if err != nil || !cfg.HealthCheck || cfg.Addr != tc.want {
+			t.Error(tc, cfg, err)
+		}
+	}
+	if _, err := Parse([]string{"--healthcheck", "--transport", "stdio"}, get); err == nil || !strings.Contains(err.Error(), "http") {
+		t.Error(err)
+	}
+	env["WIKI_TRANSPORT"] = "stdio"
+	if _, err := Parse([]string{"--healthcheck"}, get); err == nil {
+		t.Error("stdio from the environment accepted")
+	}
+}
+
 func TestGapPath(t *testing.T) {
 	dir := testwiki.Copy(t)
 	dst := t.TempDir()

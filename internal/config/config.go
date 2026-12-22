@@ -16,7 +16,7 @@ import (
 
 type Config struct {
 	Root, Name, Description, Transport, Addr, GapLog string
-	ReportGaps, AllowAnyHost                         bool
+	ReportGaps, AllowAnyHost, HealthCheck            bool
 }
 
 func Parse(args []string, env func(string) string) (Config, error) {
@@ -31,11 +31,28 @@ func Parse(args []string, env func(string) string) (Config, error) {
 	flags.StringVar(&c.GapLog, "gap-log", env("WIKI_GAP_LOG"), "external log file")
 	flags.BoolVar(&c.ReportGaps, "report-gaps", false, "enable gap reports")
 	flags.BoolVar(&c.AllowAnyHost, "allow-any-host", false, "disable Host check")
+	// No environment variable: set for the container, it would turn the server
+	// itself into a probe.
+	flags.BoolVar(&c.HealthCheck, "healthcheck", false, "probe a running HTTP server and exit")
 	if err := flags.Parse(args); err != nil {
 		return c, err
 	}
 	if flags.NArg() != 0 {
 		return c, errors.New("unexpected positional arguments")
+	}
+	if c.Transport == "" {
+		c.Transport = "http"
+	}
+	if c.Addr == "" {
+		c.Addr = "127.0.0.1:8080"
+	}
+	if c.HealthCheck {
+		// The probe reports what the server answers, so it must not fail
+		// earlier on the wiki or on settings it does not use.
+		if c.Transport != "http" {
+			return c, errors.New("--healthcheck works only with the http transport")
+		}
+		return c, nil
 	}
 	seen := map[string]bool{}
 	flags.Visit(func(f *flag.Flag) { seen[f.Name] = true })
@@ -61,12 +78,6 @@ func Parse(args []string, env func(string) string) (Config, error) {
 			return c, err
 		}
 		c.Name = filepath.Base(abs)
-	}
-	if c.Transport == "" {
-		c.Transport = "http"
-	}
-	if c.Addr == "" {
-		c.Addr = "127.0.0.1:8080"
 	}
 	if c.Transport != "http" && c.Transport != "stdio" {
 		return c, errors.New("--transport must be http or stdio")
