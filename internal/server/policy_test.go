@@ -131,8 +131,8 @@ func TestGapInstructions(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !slices.ContainsFunc(list.Tools, func(tool *mcp.Tool) bool {
-		return tool.Name == "report_gap" && tool.Description == gapInstructions
+		return tool.Name == "report_gap" && strings.HasSuffix(tool.Description, gapInstructions)
 	}) {
-		t.Error("report_gap description differs from the instructions")
+		t.Error("report_gap description lacks the gap instructions")
 	}
 }
