@@ -56,13 +56,16 @@ class DistributionTest(unittest.TestCase):
         self.assertEqual(mcp["volumes"], ["wiki:/git:ro"])
         self.assertEqual(mcp["read_only"], "true")
         self.assertEqual(sync["user"], mcp["user"])
-        self.assertEqual(mcp["ports"], ["${MCP_PUBLISH:-127.0.0.1}:${MCP_PORT:-8080}:8080"])
+        self.assertNotIn("ports", mcp)
+        self.assertEqual(self.compose("compose.publish.yml")["services"],
+                         {"mcp": {"ports": ["${MCP_PUBLISH:-127.0.0.1}:${MCP_PORT:-8080}:8080"]}})
         self.assertTrue(mcp["environment"]["WIKI_ROOT"].startswith("/git/current"))
         self.assertNotIn("ports", sync)
         self.assertEqual(mcp["healthcheck"]["test"], ["CMD", "/llm-wiki-mcp", "--healthcheck"])
         env = (ROOT / "deploy/.env.example").read_text()
-        self.assertRegex(env, r"(?m)^MCP_PUBLISH=127\.0\.0\.1$")
-        for name in ["compose.yml", "compose.ssh.yml", "compose.https.yml"]:
+        self.assertNotRegex(env, r"(?m)^COMPOSE_FILE=.*publish")
+        self.assertNotRegex(env, r"(?m)^MCP_PUBLISH=")
+        for name in ["compose.yml", "compose.ssh.yml", "compose.https.yml", "compose.publish.yml"]:
             services = self.compose(name)["services"]
             self.assertEqual(set(services) - {"git-sync", "mcp"}, set(), name)
             mcp = services.get("mcp", {})

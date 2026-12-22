@@ -73,6 +73,34 @@ def wait_health(cid, want, timeout=90):
     print(f"{want} {time.monotonic() - started:.1f}s after push")
 
 
+def check_include(work, image):
+    """The kit as part of a project with LiteLLM, as docs/deploy.md shows."""
+    (work / "wiki.env").write_text("WIKI_REPO=https://git.example.invalid/wiki.git\n"
+                                   "WIKI_NAME=included\nWIKI_GIT_USERNAME=smoke\n")
+    parent = work / "parent.yml"
+    parent.write_text(f"""
+name: parent
+include:
+  - path:
+      - {DEPLOY}/compose.yml
+      - {DEPLOY}/compose.https.yml
+    env_file: wiki.env
+services:
+  litellm:
+    image: {image}
+    depends_on:
+      mcp:
+        condition: service_healthy
+""")
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("WIKI_", "MCP_", "COMPOSE_"))}
+    config = json.loads(run("docker", "compose", "-f", str(parent), "config", "--format", "json", env=env))
+    assert set(config["services"]) == {"git-sync", "mcp", "litellm"}, config["services"].keys()
+    mcp = config["services"]["mcp"]
+    assert not mcp.get("ports"), mcp["ports"]
+    assert mcp["environment"]["WIKI_NAME"] == "included", mcp["environment"]
+    assert config["secrets"]["git-token"]["file"] == str(DEPLOY / "secrets/git-token"), config["secrets"]
+
+
 def give_to_sync_user(path):
     path.chmod(0o400)
     if os.geteuid() == 0:
@@ -139,11 +167,25 @@ def check(image, work):
     compose = ["docker", "compose", "--project-directory", str(DEPLOY), "--env-file", str(work / "empty.env"),
                "-f", str(DEPLOY / "compose.yml"), "-f", str(DEPLOY / "compose.https.yml"),
                "-f", str(work / "override.yml")]
+    check_include(work, image)
     try:
         started = time.monotonic()
         # The dependent service asks once, so it succeeds only if Compose
         # started it after mcp was ready.
         run(*compose, "run", "--rm", "dependent", env=env)
+        run(*compose, "up", "-d", "--wait", env=env)
+        cid = run(*compose, "ps", "-q", "mcp", env=env)
+        ports = json.loads(run("docker", "inspect", "-f", "{{json .NetworkSettings.Ports}}", cid))
+        assert not any(ports.values()), f"MCP port is published by default: {ports}"
+        tools = run(*compose, "exec", "-T", "git-sync", "curl", "-fsS", "http://mcp:8080/mcp",
+                    "-H", "Content-Type: application/json", "-H", "Accept: application/json, text/event-stream",
+                    "-H", "MCP-Protocol-Version: 2025-11-25",
+                    "-d", '{"jsonrpc":"2.0","id":1,"method":"tools/list"}', env=env)
+        assert {"wiki_overview", "wiki_read", "wiki_search"} == {
+            tool["name"] for tool in json.loads(tools)["result"]["tools"]}, tools
+
+        # An existing installation behind a remote LiteLLM adds this file.
+        compose += ["-f", str(DEPLOY / "compose.publish.yml")]
         run(*compose, "up", "-d", "--wait", env=env)
         base = None
         while time.monotonic() - started < 120:
@@ -236,4 +278,4 @@ def check(image, work):
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
         check(sys.argv[1], Path(tmp))
-    print("Deploy kit, git-sync delivery, health states, token secret, loopback publish and Host check OK")
+    print("Deploy kit, git-sync delivery, health states, closed port, include, token secret, loopback publish and Host check OK")
