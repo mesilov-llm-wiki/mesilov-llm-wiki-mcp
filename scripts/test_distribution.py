@@ -39,7 +39,8 @@ class DistributionTest(unittest.TestCase):
         self.assertIn("CGO_ENABLED=0", data)
         runtime = data.split("FROM scratch\n")[1]
         self.assertEqual([line for line in runtime.splitlines() if line.startswith("COPY")],
-                         ["COPY --from=build /out/llm-wiki-mcp /llm-wiki-mcp"])
+                         ["COPY --from=build /out/llm-wiki-mcp /llm-wiki-mcp",
+                          "COPY --from=build --chown=65532:65533 /out/dirs/ /"])
         self.assertNotIn("RUN ", runtime)
         self.assertEqual([line for line in runtime.splitlines() if line.startswith("USER")],
                          ["USER 65532:65532"])

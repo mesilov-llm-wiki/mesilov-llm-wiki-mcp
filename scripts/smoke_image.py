@@ -9,6 +9,7 @@ import sys
 import tarfile
 import tempfile
 import time
+import uuid
 from urllib.request import Request, urlopen
 
 
@@ -22,14 +23,13 @@ def snapshot(root):
 
 
 @contextmanager
-def serve(image, root, logs=None, as_host_user=True):
+def serve(image, root, logs=None, user=f"{os.getuid()}:{os.getgid()}"):
     mounts = ["-v", f"{root}:/wiki:ro"]
     args = ["--wiki", "/wiki", "--addr", "0.0.0.0:8080"]
     if logs:
         mounts += ["-v", f"{logs}:/logs"]
         args += ["--report-gaps", "--gap-log", "/logs/gaps.jsonl"]
-    user = ["--user", f"{os.getuid()}:{os.getgid()}"] if as_host_user else []
-    cid = docker("run", "-d", "--read-only", *user,
+    cid = docker("run", "-d", "--read-only", *(["--user", user] if user else []),
                  "-p", "127.0.0.1::8080", *mounts, image, *args)
     try:
         base = "http://" + docker("port", cid, "8080/tcp")
@@ -65,12 +65,27 @@ def check_layer(image, work):
         archive = work / "root.tar"
         docker("export", "-o", archive, cid)
         with tarfile.open(archive) as tar:
-            files = {f.name for f in tar if f.isfile()}
+            entries = tar.getmembers()
+        files = {f.name for f in entries if f.isfile()}
+        logs = [(f.isdir(), f.uid, f.gid, f.mode & 0o7777) for f in entries if f.name.rstrip("/") == "logs"]
+        assert logs == [(True, 65532, 65533, 0o770)], logs
         # docker export also includes the runtime's console and network files.
         files -= {".dockerenv", "dev/console", "etc/hosts", "etc/hostname", "etc/resolv.conf"}
         assert files == {"llm-wiki-mcp"}, files
     finally:
         docker("rm", cid)
+
+
+def check_volume(image, wiki):
+    """A new named volume at /logs is writable without preparing its owner."""
+    for user in ["65532:65532", "65533:65533"]:
+        volume = "smoke-logs-" + uuid.uuid4().hex[:8]
+        try:
+            with serve(image, wiki, volume, user=user) as url:
+                rpc(url, "tools/call", name="report_gap",
+                    arguments={"question": f"From {user}", "reason": "not_found"})
+        finally:
+            docker("volume", "rm", "-f", volume)
 
 
 def check(image, root, work):
@@ -99,11 +114,12 @@ def check(image, root, work):
     for path in [other, *other.rglob("*")]:
         path.chmod(0o755 if path.is_dir() else 0o644)
     before = snapshot(other)
-    with serve(image, other, as_host_user=False) as url:
+    with serve(image, other, user=None) as url:
         overview = rpc(url, "tools/call", name="wiki_overview", arguments={})
         assert "# Other wiki" in overview["content"][0]["text"]
         page = rpc(url, "tools/call", name="wiki_read", arguments={"path": "knowledge/note.md"})
         assert any("Readable without --user." in c["text"] for c in page["content"])
+    check_volume(image, other)
     with serve(image, other, logs) as url:
         overview = rpc(url, "tools/call", name="wiki_overview", arguments={})
         assert "# Other wiki" in overview["content"][0]["text"]
@@ -116,4 +132,4 @@ def check(image, root, work):
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
         check(sys.argv[1], Path(sys.argv[2]).resolve(strict=True), Path(tmp))
-    print("Image, non-root user, startup, MCP, read-only mounts and gap storage OK")
+    print("Image, non-root user, startup, MCP, read-only mounts gap storage and log volume OK")
