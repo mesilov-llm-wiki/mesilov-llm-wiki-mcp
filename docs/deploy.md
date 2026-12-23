@@ -63,7 +63,7 @@ IP `10.0.0.5`.
 Возьмите его из тега выпуска. Для прокси и каждой вики сделайте свою копию:
 
 ```sh
-git clone --depth 1 --branch v0.2.0 https://github.com/mesilov-llm-wiki/mesilov-llm-wiki-mcp.git kit
+git clone --depth 1 --branch v0.3.0 https://github.com/mesilov-llm-wiki/mesilov-llm-wiki-mcp.git kit
 cp -r kit/deploy/proxy proxy
 cp -r kit/deploy/wiki hr
 ```
@@ -334,7 +334,7 @@ Healthcheck сервиса `mcp` опрашивает `/healthz`. `docker compos
 
 У сотрудника нет копии вики, поэтому путь к странице он открыть не может.
 Задайте в `.env` адрес просмотра файлов репозитория, и модель будет давать
-ссылки для браузера. Нужен образ новее 0.2.0.
+ссылки для браузера. Нужен образ 0.3.0 или новее.
 
 | Git-сервер | `WIKI_WEB_URL` |
 |---|---|
@@ -363,9 +363,9 @@ Healthcheck сервиса `mcp` опрашивает `/healthz`. `docker compos
 записывает вопрос и причину. По умолчанию журнал выключен.
 
 **Включение.** Добавьте `:compose.gaps.yml` в конец `COMPOSE_FILE`
-и выполните `docker compose up -d --wait`. Нужен образ новее 0.2.0. Журнал лежит
-в томе `logs`, а не рядом с вики, и сохраняется при обновлении сервера.
-`docker compose down -v` удалит его вместе с томом вики.
+и выполните `docker compose up -d --wait`. Нужен образ 0.3.0 или новее.
+Журнал лежит в томе `logs`, а не рядом с вики, и сохраняется при обновлении
+сервера. `docker compose down -v` удалит его вместе с томом вики.
 
 **Проверка.** Инструмент должен появиться в `tools/list`. Модель вызывает
 его не всегда, поэтому пустой журнал ещё не значит, что пробелов нет.
@@ -428,7 +428,7 @@ docker compose up -d --wait
 - **Сервер.** Поменяйте `MCP_VERSION`, затем выполните
   `docker compose pull && docker compose up -d`. Том с вики сохраняется.
   Сверьте шаблон с `deploy/` нового тега. Шаблон с healthcheck требует
-  образ новее 0.2.0: старый не знает флага `--healthcheck`, и `mcp`
+  образ 0.3.0 или новее: старый не знает флага `--healthcheck`, и `mcp`
   всегда будет `unhealthy`.
 - **Прокси.** Версия Caddy закреплена в `compose.yml` комплекта. Возьмите
   файлы из нового тега и выполните `docker compose up -d --wait`. На время
