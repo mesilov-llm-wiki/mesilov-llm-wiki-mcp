@@ -6,11 +6,14 @@ description: Обязательный процесс разработки mesilo
 # Мейнтейнер mesilov-llm-wiki-mcp
 
 Веди каждое изменение по одной цепочке:
-issue → milestone → OpenSpec change → worktree → PR → merge → удаление worktree.
+issue → milestone → worktree → комментарий в issue и draft PR → OpenSpec change →
+готовый PR → merge → удаление worktree.
 
 Скилл не разрешает внешние действия сам по себе. Создание issue и PR, push,
 merge, тег и изменение настроек GitHub выполняй только в рамках поручения
-пользователя. Готовый PR ещё не merge, а merge ещё не релиз.
+пользователя. Поручение взять issue в работу разрешает отметить её начало:
+комментарий в issue, push ветки `issue/<N>` и draft PR (раздел 5). Merge оно
+не разрешает. Готовый PR ещё не merge, а merge ещё не релиз.
 
 Репозиторий: `mesilov-llm-wiki/mesilov-llm-wiki-mcp`, основная ветка `main`.
 
@@ -103,17 +106,56 @@ Issue: mesilov-llm-wiki/mesilov-llm-wiki-mcp#<N>
 Встроенные worktree агентов (`claude --worktree`, `EnterWorktree`,
 `.claude/worktrees/`) не используй.
 
-## 5. Полный цикл issue
+## 5. Начало работы видно на GitHub
+
+Другие сессии и люди узнают, что issue занята, из комментария и draft PR.
+Сделай оба шага сразу после `bin/worktree-start <N>`, до плана и кода.
+Команды запускай внутри `.worktree/issue-<N>`.
+
+Сначала проверь, не отмечена ли работа раньше:
+
+```sh
+gh issue view <N> --comments
+gh pr list --head issue/<N> --state open
+```
+
+Если комментарий или PR уже есть, второй не создавай. Если они появились
+не в твоей сессии, сначала выясни у пользователя, не идёт ли работа
+параллельно.
+
+1. Комментарий в issue. Путь к worktree указывай от корня репозитория,
+   без домашнего каталога:
+
+   ```sh
+   gh issue comment <N> --body 'В работе. Worktree: `.worktree/issue-<N>`, ветка: `issue/<N>`.'
+   ```
+
+2. Draft PR. GitHub не открывает PR без коммитов, поэтому в новой ветке
+   начни с пустого:
+
+   ```sh
+   git commit --allow-empty -m "Start #<N>: <что будет сделано>"
+   git push -u origin issue/<N>
+   gh pr create --draft --base main --head issue/<N> --title "<результат>" --body "<текст>"
+   ```
+
+   В теле — что планируется и `Closes #<N>`. Milestone PR совпадает
+   с milestone issue: `--milestone <vX.Y.Z>`.
+
+Если работу прекратили, не закончив, напиши об этом в issue и закрой
+draft PR.
+
+## 6. Полный цикл issue
 
 1. Issue есть и, если это продуктовая работа, стоит в milestone.
 2. `bin/worktree-start <N>`, дальше все команды внутри `.worktree/issue-<N>`.
-3. OpenSpec change с `Issue: ...#<N>`, если меняется код (раздел 3).
-4. Реализация и проверки из `AGENTS.md`, плюс `git diff --check`.
-5. Коммиты с понятным сообщением о результате. Только свой scope.
-6. `git push -u origin issue/<N>`.
-7. PR в `main`: `gh pr create --base main --head issue/<N>`. В теле —
-   что изменилось, как проверено и `Closes #<N>`. Milestone PR совпадает
-   с milestone issue.
+3. Комментарий в issue и draft PR (раздел 5).
+4. OpenSpec change с `Issue: ...#<N>`, если меняется код (раздел 3).
+5. Реализация и проверки из `AGENTS.md`, плюс `git diff --check`.
+6. Коммиты с понятным сообщением о результате. Только свой scope.
+   Отправляй их в ветку по ходу работы: `git push`.
+7. Когда всё готово, обнови тело PR (что изменилось, как проверено,
+   `Closes #<N>`) и сними черновик: `gh pr ready <PR>`.
 8. Дождись зелёного CI: `gh pr checks <PR> --watch`. Красный CI исправляй
    в той же ветке.
 9. Merge — только по поручению пользователя.
