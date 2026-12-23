@@ -205,6 +205,10 @@ curl -X POST "https://litellm.example.com/key/generate" \
 Защита Host у сервера срабатывает только на loopback-адресах, поэтому
 `--allow-any-host` для обращений по IP хоста не нужен.
 
+LiteLLM сохраняет в своей базе каждый вызов вместе с аргументами, в том
+числе тексты запросов к вики. Как получить из них еженедельный отчёт
+и ограничить хранение — в [analytics.md](analytics.md).
+
 ## Подключение DeepSeek Harness
 
 DeepSeek Harness (DSH) подключается не к серверу, а к LiteLLM, через
