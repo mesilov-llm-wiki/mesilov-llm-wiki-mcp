@@ -56,6 +56,10 @@ docker run --rm --user "$(id -u):$(id -g)" -p 127.0.0.1:8080:8080 \
   ghcr.io/mesilov-llm-wiki/mcp:0.2.0
 ```
 
+Чтобы ответы содержали ссылки на страницы вики, добавьте
+`-e WIKI_BASE_URL=https://github.com/team/wiki/blob/main/`. Нужен образ новее
+0.2.0. Подробнее — в [tools.md](tools.md#адреса-страниц).
+
 ## Проверка здоровья
 
 `llm-wiki-mcp --healthcheck` один раз запрашивает `/healthz` работающего

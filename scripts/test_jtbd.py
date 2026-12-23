@@ -155,14 +155,14 @@ class AttemptTest(unittest.TestCase):
                      "expected": {"pages": ["knowledge/a.md"], "sources": ["raw/s/README.md"]}}
         self.args_file = self.tmp / "args.json"
 
-    def attempt(self, mode, events, write=None, session_env=None):
+    def attempt(self, mode, events, write=None, session_env=None, pages_url=""):
         env = {"FAKE_EVENTS": json.dumps(events), "FAKE_ARGS": str(self.args_file)}
         if write:
             env["FAKE_WRITE"] = str(write)
         out = self.tmp / "runs" / mode
         cfg = jtbd.Config(claude=str(self.fake), model="test-model", binary=pathlib.Path("/bin/true"),
                           versions={"mcp_commit": "abc"}, groups={"J17": "4. Актуальность и доверие"},
-                          timeout=60, gaps=False, env=session_env or {})
+                          timeout=60, gaps=False, pages_url=pages_url, env=session_env or {})
         old = dict(os.environ)
         os.environ.update(env)
         try:
@@ -192,6 +192,12 @@ class AttemptTest(unittest.TestCase):
         self.assertEqual((self.tmp / "runs/mcp/answer.md").read_text(), "Нет.\n\n" + block + "\n")
         config = json.loads((self.tmp / "runs/mcp/mcp.json").read_text())
         self.assertIn(str(self.wiki), config["mcpServers"]["wiki"]["args"])
+        self.assertNotIn("--base-url", config["mcpServers"]["wiki"]["args"])
+
+    def test_base_url_reaches_the_server(self):
+        self.attempt("mcp", transcript("Да."), pages_url="https://git.example/blob/main")
+        args = json.loads((self.tmp / "runs/mcp/mcp.json").read_text())["mcpServers"]["wiki"]["args"]
+        self.assertEqual(args[args.index("--base-url") + 1], "https://git.example/blob/main")
 
     def test_local_attempt_detects_changed_wiki(self):
         result, argv = self.attempt("local", transcript("A"), write=self.wiki / "knowledge" / "new.md")
