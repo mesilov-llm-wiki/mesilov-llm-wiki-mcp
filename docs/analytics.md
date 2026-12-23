@@ -385,12 +385,11 @@ jq -rR 'fromjson? | .time[:10]' analytics.jsonl | sort | uniq -c
   90 дней.
 
 **Очистка.** Файл можно обнулить, не останавливая сервер. Не удаляйте том:
-в нём лежит и журнал пробелов. `llm-wiki-mcp` — имя проекта, замените его,
-если задавали `COMPOSE_PROJECT_NAME` или подключали комплект через `include`.
+в нём лежит и журнал пробелов. `hr` — имя каталога вики.
 
 ```sh
 docker compose cp mcp:/logs/analytics.jsonl - | tar -xO > analytics-backup.jsonl
-docker run --rm --network none -v llm-wiki-mcp_logs:/logs busybox:1.37 \
+docker run --rm --network none -v hr_logs:/logs busybox:1.37 \
   truncate -s 0 /logs/analytics.jsonl
 ```
 

@@ -30,6 +30,7 @@ jobs:
       - name: Build native binaries
         run: |
           bash scripts/build-binaries.sh "${TAG#v}"
+          test "$(dist/llm-wiki-mcp-linux-amd64 --version)" = "llm-wiki-mcp ${TAG#v}"
           printf '%s\n' llm-wiki-mcp-{darwin-amd64,darwin-arm64,linux-amd64,linux-arm64,windows-amd64.exe} > "$RUNNER_TEMP/assets"
           find dist -type f -printf '%f\n' | sort | diff -u "$RUNNER_TEMP/assets" -
       - uses: docker/setup-buildx-action@v3
