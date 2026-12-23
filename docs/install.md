@@ -19,6 +19,9 @@ chmod +x ./llm-wiki-mcp-linux-amd64
 ./llm-wiki-mcp-linux-amd64 --wiki /srv/team
 ```
 
+Версию скачанного файла покажет `./llm-wiki-mcp-linux-amd64 --version`.
+В выпусках 0.2.0 и старше такого флага нет.
+
 Для Windows используйте `.\llm-wiki-mcp-windows-amd64.exe --wiki C:\wiki`.
 
 ## Сборка из исходников

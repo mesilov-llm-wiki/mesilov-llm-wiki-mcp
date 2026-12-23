@@ -17,7 +17,7 @@ import (
 
 type Config struct {
 	Root, Name, Description, BaseURL, Transport, Addr, GapLog string
-	ReportGaps, AllowAnyHost, HealthCheck                     bool
+	ReportGaps, AllowAnyHost, HealthCheck, Version            bool
 	// Analytics is off, pages or queries.
 	Analytics, AnalyticsLog string
 }
@@ -40,8 +40,13 @@ func Parse(args []string, env func(string) string) (Config, error) {
 	// No environment variable: set for the container, it would turn the server
 	// itself into a probe.
 	flags.BoolVar(&c.HealthCheck, "healthcheck", false, "probe a running HTTP server and exit")
+	flags.BoolVar(&c.Version, "version", false, "print the version and exit")
 	if err := flags.Parse(args); err != nil {
 		return c, err
+	}
+	if c.Version {
+		// Nothing else matters: broken settings must not hide the version.
+		return c, nil
 	}
 	if flags.NArg() != 0 {
 		return c, errors.New("unexpected positional arguments")

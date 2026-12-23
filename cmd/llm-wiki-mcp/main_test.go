@@ -18,10 +18,10 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-func binary(t *testing.T) string {
+func binary(t *testing.T, buildArgs ...string) string {
 	t.Helper()
 	bin := filepath.Join(t.TempDir(), "mcp.exe")
-	cmd := exec.CommandContext(t.Context(), "go", "build", "-o", bin, ".")
+	cmd := exec.CommandContext(t.Context(), "go", append(append([]string{"build"}, buildArgs...), "-o", bin, ".")...)
 	// Release builds are static. Tests that search through this binary
 	// prove SQLite FTS5 works without CGO.
 	cmd.Env = append(os.Environ(), "CGO_ENABLED=0")

@@ -26,6 +26,10 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	if cfg.Version {
+		_, err := fmt.Println("llm-wiki-mcp", server.Version)
+		return err
+	}
 	if cfg.HealthCheck {
 		return healthcheck(cfg.Addr, healthTimeout)
 	}

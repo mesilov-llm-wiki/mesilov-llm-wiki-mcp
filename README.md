@@ -76,6 +76,7 @@ stdio — клиент сам запускает контейнер:
 | `--analytics` | `WIKI_ANALYTICS` | `off`, также `pages` и `queries`, см. [docs/analytics.md](docs/analytics.md) |
 | `--analytics-log` | `WIKI_ANALYTICS_LOG` | обязателен при `pages` и `queries` |
 | `--healthcheck` | нет | проверить работающий сервер и выйти, см. [docs/docker.md](docs/docker.md#проверка-здоровья) |
+| `--version` | нет | показать версию и выйти |
 
 ## Документация
 
