@@ -8,13 +8,13 @@
 
 ## 2. Прогон
 
-- [ ] 2.1 Провести 39 сессий по таблице из `design.md`; проверка: у каждой попытки есть `result.yaml` без ошибки провайдера и с `mcp_dirty: false`
-- [ ] 2.2 Сверить итоги с условиями принятия из `design.md`; проверка: все четыре выполнены, иначе остановиться и спросить разработчика
-- [ ] 2.3 Записать отчёт `testdata/jtbd/gap-conflict-0.3.0.md` и сослаться на него из `testdata/jtbd/README.md`; проверка: числа совпадают с `result.yaml`
+- [x] 2.1 Провести 39 сессий по таблице из `design.md`; проверка: у каждой попытки есть `result.yaml` без ошибки провайдера и с `mcp_dirty: false`
+- [x] 2.2 Сверить итоги с условиями принятия из `design.md`; проверка: все четыре выполнены, иначе остановиться и спросить разработчика
+- [x] 2.3 Записать отчёт `testdata/jtbd/gap-conflict-0.3.0.md` и сослаться на него из `testdata/jtbd/README.md`; проверка: числа совпадают с `result.yaml`
 
 ## 3. Общая проверка
 
-- [ ] 3.1 Повторить проверки из `AGENTS.md` и `openspec validate report-conflict-even-when-both-shown --strict`; проверка: все команды завершаются с кодом 0
+- [x] 3.1 Повторить проверки из `AGENTS.md` и `openspec validate report-conflict-even-when-both-shown --strict`; проверка: все команды завершаются с кодом 0
 
 ## Workflow follow-up
 

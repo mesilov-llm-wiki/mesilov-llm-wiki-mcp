@@ -6,7 +6,8 @@
 Итоги приёмки выпуска 0.1.0 — в [отчёте](acceptance-0.1.0.md), прогон
 памятки `report_gap` для 0.3.0 — в [отдельном отчёте](gap-memo-0.3.0.md),
 проверка ссылок на страницы — в [отчёте о ссылках](page-links-0.3.0.md),
-блок `okf-scan` в ответе — в [отчёте о блоке](okf-block-0.3.0.md).
+блок `okf-scan` в ответе — в [отчёте о блоке](okf-block-0.3.0.md),
+противоречие источников в `report_gap` — в [отчёте о противоречии](gap-conflict-0.3.0.md).
 
 - [60 вопросов для регрессионной проверки поиска](https://github.com/mesilov-llm-wiki/llm-wiki-tests/blob/1fe4bebb04a006ca1d65ee4bc26bbee9a011dae8/golden/search/hexlet-smm-bible.yaml)
 - [Снимок Hexlet и версия сканера](https://github.com/mesilov-llm-wiki/llm-wiki-tests/blob/1fe4bebb04a006ca1d65ee4bc26bbee9a011dae8/fixtures/hexlet-smm-bible.yaml)
