@@ -11,4 +11,4 @@
 
 ## 3. Общая проверка
 
-- [ ] 3.1 Прогнать проверки из `AGENTS.md` и `openspec validate add-version-flag --strict`; проверка: все команды завершаются с кодом 0, CI на PR зелёный
+- [x] 3.1 Прогнать проверки из `AGENTS.md` и `openspec validate add-version-flag --strict`; проверка: все команды завершаются с кодом 0, CI на PR зелёный
