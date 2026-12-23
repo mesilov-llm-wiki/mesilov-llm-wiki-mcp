@@ -18,7 +18,14 @@ import (
 
 func connect(t *testing.T, root string, logs, gaps io.Writer) *mcp.ClientSession {
 	t.Helper()
-	srv := New(Options{Root: root, Name: "Team wiki", Description: "internal", Logs: logs, Gaps: gaps, Now: func() time.Time { return time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC) }})
+	return connectWith(t, Options{Root: root, Logs: logs, Gaps: gaps})
+}
+
+func connectWith(t *testing.T, o Options) *mcp.ClientSession {
+	t.Helper()
+	o.Name, o.Description = "Team wiki", "internal"
+	o.Now = func() time.Time { return time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC) }
+	srv := New(o)
 	a, b := mcp.NewInMemoryTransports()
 	ss, err := srv.Connect(t.Context(), a, nil)
 	if err != nil {
