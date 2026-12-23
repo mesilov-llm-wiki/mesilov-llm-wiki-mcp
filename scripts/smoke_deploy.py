@@ -98,6 +98,7 @@ services:
     mcp = config["services"]["mcp"]
     assert not mcp.get("ports"), mcp["ports"]
     assert mcp["environment"]["WIKI_NAME"] == "included", mcp["environment"]
+    assert mcp["environment"]["WIKI_BASE_URL"] == "", mcp["environment"]
     assert config["secrets"]["git-token"]["file"] == str(DEPLOY / "secrets/git-token"), config["secrets"]
 
 
@@ -234,6 +235,7 @@ def check(image, work):
     name, tag = image.rsplit(":", 1)
     env = dict(os.environ, COMPOSE_PROJECT_NAME="smoke-deploy-" + uuid.uuid4().hex[:8],
                WIKI_REPO="file:///repo", WIKI_REF="main", WIKI_SYNC_PERIOD="1s",
+               WIKI_WEB_URL="https://git.example.invalid/wiki/blob",
                WIKI_GIT_USERNAME="smoke", MCP_IMAGE=name, MCP_VERSION=tag, MCP_PORT=free_port())
     env.pop("COMPOSE_FILE", None)
     env.pop("WIKI_ANALYTICS", None)
@@ -277,6 +279,9 @@ def check(image, work):
         print(f"ready {time.monotonic() - started:.1f}s after up")
 
         assert "Отчёты и сравнение площадок" in text(call(base, "wiki_read", {"path": ARTICLE}))
+        # WIKI_REF names the branch both for git-sync and for page links.
+        link = f"URL: https://git.example.invalid/wiki/blob/main/{ARTICLE}\n"
+        assert link in text(call(base, "wiki_read", {"path": ARTICLE}))
         # LiteLLM reaches the container by the host's IP, not by localhost.
         assert "Отчёты" in text(call(base, "wiki_read", {"path": ARTICLE}, host="192.0.2.10:8080"))
         hidden = call(base, "wiki_read", {"path": ".git"})

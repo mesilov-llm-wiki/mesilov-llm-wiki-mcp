@@ -67,6 +67,7 @@ stdio — клиент сам запускает контейнер:
 | `--wiki` | `WIKI_ROOT` | обязательный путь |
 | `--name` | `WIKI_NAME` | имя каталога |
 | `--description` | `WIKI_DESCRIPTION` | пусто |
+| `--base-url` | `WIKI_BASE_URL` | пусто, без [адресов страниц](docs/tools.md#адреса-страниц) |
 | `--transport` | `WIKI_TRANSPORT` | `http`, также `stdio` |
 | `--addr` | `WIKI_ADDR` | `127.0.0.1:8080` |
 | `--allow-any-host` | `WIKI_ALLOW_ANY_HOST` | `false`, защита Host включена |

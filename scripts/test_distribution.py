@@ -61,6 +61,11 @@ class DistributionTest(unittest.TestCase):
         self.assertEqual(self.compose("compose.publish.yml")["services"],
                          {"mcp": {"ports": ["${MCP_PUBLISH:-127.0.0.1}:${MCP_PORT:-8080}:8080"]}})
         self.assertTrue(mcp["environment"]["WIKI_ROOT"].startswith("/git/current"))
+        # Page links must follow the branch git-sync pulls, not a second setting.
+        self.assertEqual(sync["environment"]["GITSYNC_REF"], "${WIKI_REF:-HEAD}")
+        self.assertEqual(mcp["environment"]["WIKI_BASE_URL"],
+                         "${WIKI_WEB_URL:+${WIKI_WEB_URL}/${WIKI_REF:-HEAD}${WIKI_SUBDIR:-}/}")
+        self.assertNotRegex((ROOT / "deploy/.env.example").read_text(), r"(?m)^WIKI_WEB_URL=")
         self.assertNotIn("ports", sync)
         self.assertEqual(mcp["healthcheck"]["test"], ["CMD", "/llm-wiki-mcp", "--healthcheck"])
         env = (ROOT / "deploy/.env.example").read_text()

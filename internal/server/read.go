@@ -89,9 +89,10 @@ func writeRefs(b *strings.Builder, refs page.References) {
 		fmt.Fprintf(b, "- Line %d [^%s] → sources[].resource → %s (%s)\n", n.Line, n.ID, n.Target, n.Kind)
 	}
 }
-func readText(c *call, f corpus.File, p *page.Page, x window, back bool) (string, error) {
+func (s *service) readText(c *call, f corpus.File, p *page.Page, x window, back bool) (string, error) {
 	var b strings.Builder
 	fmt.Fprintf(&b, "## %s — %s%s\n", f.Path, p.Title, p.Warnings(c.w, c.now))
+	b.WriteString(s.urlLine(f.Path))
 	if x.notice != "" {
 		fmt.Fprintln(&b, x.notice)
 	}
@@ -155,6 +156,9 @@ func (s *service) read(c *call, in object) *mcp.CallToolResult {
 		case corpus.Binary:
 			body = fmt.Sprintf("%s (%s, %d bytes). Binary content is not served.", name, f.MIME, f.Size)
 			served = append(served, f.Path)
+			if line := s.urlLine(name); line != "" {
+				body += "\n" + line
+			}
 		case corpus.Text:
 			p := page.Parse(name, f.Text)
 			pages = append(pages, p)
@@ -163,7 +167,7 @@ func (s *service) read(c *call, in object) *mcp.CallToolResult {
 				return c.fail("invalid_offset", err.Error())
 			}
 			served = append(served, f.Path)
-			body, e = readText(c, f, p, x, in["include_backlinks"] == true)
+			body, e = s.readText(c, f, p, x, in["include_backlinks"] == true)
 		}
 		if e != nil {
 			return c.fail("read_failed", "Could not read wiki")

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,8 +16,8 @@ import (
 )
 
 type Config struct {
-	Root, Name, Description, Transport, Addr, GapLog string
-	ReportGaps, AllowAnyHost, HealthCheck            bool
+	Root, Name, Description, BaseURL, Transport, Addr, GapLog string
+	ReportGaps, AllowAnyHost, HealthCheck                     bool
 	// Analytics is off, pages or queries.
 	Analytics, AnalyticsLog string
 }
@@ -28,6 +29,7 @@ func Parse(args []string, env func(string) string) (Config, error) {
 	flags.StringVar(&c.Root, "wiki", env("WIKI_ROOT"), "OKF wiki root")
 	flags.StringVar(&c.Name, "name", env("WIKI_NAME"), "wiki name")
 	flags.StringVar(&c.Description, "description", env("WIKI_DESCRIPTION"), "wiki description")
+	flags.StringVar(&c.BaseURL, "base-url", env("WIKI_BASE_URL"), "web address of the wiki root, including the branch")
 	flags.StringVar(&c.Transport, "transport", env("WIKI_TRANSPORT"), "http or stdio")
 	flags.StringVar(&c.Addr, "addr", env("WIKI_ADDR"), "HTTP address")
 	flags.StringVar(&c.GapLog, "gap-log", env("WIKI_GAP_LOG"), "external log file")
@@ -86,6 +88,11 @@ func Parse(args []string, env func(string) string) (Config, error) {
 	if c.Transport != "http" && c.Transport != "stdio" {
 		return c, errors.New("--transport must be http or stdio")
 	}
+	base, err := baseURL(c.BaseURL)
+	if err != nil {
+		return c, err
+	}
+	c.BaseURL = base
 	if c.ReportGaps && c.GapLog == "" {
 		return c, errors.New("--gap-log or WIKI_GAP_LOG required for gap reporting")
 	}
@@ -105,6 +112,22 @@ func Parse(args []string, env func(string) string) (Config, error) {
 		return c, err
 	}
 	return c, w.Close()
+}
+
+// baseURL returns the address with one trailing slash, ready to append an
+// encoded path. The error never repeats the value: it may hold a token.
+func baseURL(value string) (string, error) {
+	if value == "" {
+		return "", nil
+	}
+	u, err := url.Parse(value)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" ||
+		u.User != nil || u.RawQuery != "" || u.ForceQuery || strings.Contains(value, "#") {
+		return "", errors.New("--base-url or WIKI_BASE_URL must be an http(s) URL without credentials, query or fragment")
+	}
+	// Parentheses are valid in a URL but end a Markdown link early.
+	escaped := strings.NewReplacer("(", "%28", ")", "%29").Replace(u.String())
+	return strings.TrimRight(escaped, "/") + "/", nil
 }
 
 // OpenGaps returns nil when gap reports are disabled.

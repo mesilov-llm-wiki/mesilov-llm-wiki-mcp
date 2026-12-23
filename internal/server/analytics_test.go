@@ -8,29 +8,9 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/mesilov-llm-wiki/mesilov-llm-wiki-mcp/internal/testwiki"
-	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
-
-func connectWith(t *testing.T, o Options) *mcp.ClientSession {
-	t.Helper()
-	o.Name = "Team wiki"
-	o.Now = func() time.Time { return time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC) }
-	a, b := mcp.NewInMemoryTransports()
-	ss, err := New(o).Connect(t.Context(), a, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { ss.Close() })
-	c, err := mcp.NewClient(&mcp.Implementation{Name: "fixture", Version: "1"}, nil).Connect(t.Context(), b, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { c.Close() })
-	return c
-}
 
 // take returns the only record written since the last call.
 func take(t *testing.T, log *bytes.Buffer) args {

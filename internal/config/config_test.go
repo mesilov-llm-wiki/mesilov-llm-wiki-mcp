@@ -44,6 +44,35 @@ func TestParse(t *testing.T) {
 	}
 }
 
+func TestBaseURL(t *testing.T) {
+	dir := testwiki.Copy(t)
+	value := ""
+	get := func(k string) string { return map[string]string{"WIKI_ROOT": dir, "WIKI_BASE_URL": value}[k] }
+	for in, want := range map[string]string{
+		"":                                       "",
+		"https://github.com/team/wiki/blob/main": "https://github.com/team/wiki/blob/main/",
+		"https://github.com/team/wiki/blob/main/":  "https://github.com/team/wiki/blob/main/",
+		"http://git.local:8080":                    "http://git.local:8080/",
+		"https://host/ветка/моя вики":              "https://host/%D0%B2%D0%B5%D1%82%D0%BA%D0%B0/%D0%BC%D0%BE%D1%8F%20%D0%B2%D0%B8%D0%BA%D0%B8/",
+		"https://host/wiki%20(old)/blob/release/1": "https://host/wiki%20%28old%29/blob/release/1/",
+	} {
+		value = in
+		if cfg, err := Parse(nil, get); err != nil || cfg.BaseURL != want {
+			t.Errorf("%q: %q, %v", in, cfg.BaseURL, err)
+		}
+	}
+	for _, in := range []string{"github.com/team/wiki", "file:///wiki", "https:///wiki", "https://host/wiki?ref=main", "https://host/wiki?", "https://host/wiki#main", "https://host/wiki#", "https://user:secret@host/wiki", "https://secret@host/%zz"} {
+		value = in
+		_, err := Parse(nil, get)
+		if err == nil || !strings.Contains(err.Error(), "--base-url") || !strings.Contains(err.Error(), "WIKI_BASE_URL") || strings.Contains(err.Error(), "secret") {
+			t.Errorf("%q: %v", in, err)
+		}
+	}
+	if cfg, err := Parse([]string{"--base-url", "https://b.example"}, get); err != nil || cfg.BaseURL != "https://b.example/" {
+		t.Error(cfg.BaseURL, err)
+	}
+}
+
 func TestParseHealthCheck(t *testing.T) {
 	env := map[string]string{"WIKI_REPORT_GAPS": "bad"}
 	get := func(k string) string { return env[k] }
