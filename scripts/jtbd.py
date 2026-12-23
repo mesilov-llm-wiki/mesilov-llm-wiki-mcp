@@ -47,6 +47,7 @@ class Config:
     groups: dict
     timeout: int
     gaps: bool
+    pages_url: str = ""
     env: dict = dataclasses.field(default_factory=dict)
 
 
@@ -228,6 +229,8 @@ def argv(cfg, case, mode, wiki, out):
     if mode == "mcp":
         server = ["--transport", "stdio", "--wiki", str(wiki)]
         tools = list(MCP_TOOLS)
+        if cfg.pages_url:
+            server += ["--base-url", cfg.pages_url]
         if cfg.gaps:
             server += ["--report-gaps", "--gap-log", str(out / "gaps.jsonl")]
             tools.append("mcp__wiki__report_gap")
@@ -446,6 +449,8 @@ def run(args):
         "skill_commit": skill_commit, "tests_commit": git(tests, "rev-parse", "HEAD"),
         "wiki_commit": fixture.get("commit", ""),
     }
+    if args.base_url:
+        versions["pages_url"] = args.base_url
     meta = run_dir / "run.yaml"
     if meta.exists():
         old = yaml.safe_load(meta.read_text())
@@ -460,7 +465,7 @@ def run(args):
         kit.mkdir()
         tarfile.open(fileobj=io.BytesIO(data)).extractall(kit, filter="data")
     cfg = Config(claude=args.claude, model=args.model, binary=binary, versions=versions,
-                 groups=groups_from(tests), timeout=args.timeout, gaps=args.gaps, env=env)
+                 groups=groups_from(tests), timeout=args.timeout, gaps=args.gaps, pages_url=args.base_url, env=env)
 
     def one(case_id, mode, n):
         out = run_dir / case_id / f"{mode}-{n}"
@@ -506,6 +511,7 @@ def main():
     r.add_argument("--jobs", type=int, default=2, help="sessions in parallel")
     r.add_argument("--timeout", type=int, default=1200, help="seconds per session")
     r.add_argument("--gaps", action="store_true", help="enable report_gap in MCP mode (task 8.4)")
+    r.add_argument("--base-url", default="", help="web address of the wiki root: the MCP server returns page URLs")
     r.add_argument("--claude", default="claude")
     r.add_argument("--provider", choices=["anthropic", *PROVIDERS], default="anthropic",
                    help="zai runs Claude Code on z.ai GLM models through its Anthropic-compatible endpoint")

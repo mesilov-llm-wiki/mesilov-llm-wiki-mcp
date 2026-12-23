@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/url"
 	"regexp"
 	"strings"
 	"sync"
@@ -29,6 +30,9 @@ var readingPolicy string
 //go:embed instructions.md
 var instructions string
 
+//go:embed links.md
+var linkInstructions string
+
 //go:embed gaps.md
 var gapInstructions string
 
@@ -44,9 +48,12 @@ var validID = regexp.MustCompile(`^[A-Za-z0-9._-]{1,128}$`)
 
 type Options struct {
 	Root, Name, Description string
-	Logs, Gaps              io.Writer
-	Now                     func() time.Time
-	Searcher                search.Searcher
+	// BaseURL is the web address of the wiki root with a trailing slash.
+	// Empty means that responses carry no page URLs.
+	BaseURL    string
+	Logs, Gaps io.Writer
+	Now        func() time.Time
+	Searcher   search.Searcher
 }
 type service struct {
 	Options
@@ -75,6 +82,9 @@ func New(o Options) *mcp.Server {
 	}
 	title := strings.TrimSpace(o.Name + " " + o.Description)
 	s := &service{Options: o, manual: title + "\n\n" + readingPolicy + "\n" + instructions, log: slog.New(slog.NewJSONHandler(o.Logs, nil))}
+	if o.BaseURL != "" {
+		s.manual += "\n" + linkInstructions
+	}
 	if o.Gaps != nil {
 		s.manual += "\n" + gapInstructions
 	}
@@ -107,6 +117,19 @@ func New(o Options) *mcp.Server {
 		add("report_gap", gapInstructions, `{"type":"object","properties":{"question":{"type":"string"},"reason":{"type":"string","enum":["not_found","incomplete","outdated","conflicting"]}},"required":["question","reason"],"additionalProperties":false}`, s.gap)
 	}
 	return srv
+}
+
+// urlLine returns the line with the web address of a file, or nothing when
+// page URLs are off.
+func (s *service) urlLine(path string) string {
+	if s.BaseURL == "" {
+		return ""
+	}
+	parts := strings.Split(path, "/")
+	for i, part := range parts {
+		parts[i] = url.PathEscape(part)
+	}
+	return "URL: " + s.BaseURL + strings.Join(parts, "/") + "\n"
 }
 func text(s string) *mcp.CallToolResult {
 	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: s}}}
@@ -221,6 +244,7 @@ func (s *service) search(c *call, in object) *mcp.CallToolResult {
 	}
 	for _, h := range r.Hits {
 		fmt.Fprintf(&b, "\n## %s — %s%s\n", h.Path, h.Title, h.Warnings)
+		b.WriteString(s.urlLine(h.Path))
 		if h.Type != "" {
 			fmt.Fprintf(&b, "Type: %s\n", h.Type)
 		}
