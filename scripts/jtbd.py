@@ -58,6 +58,7 @@ class Transcript:
     version: str = ""
     calls: list = dataclasses.field(default_factory=list)
     result: dict = dataclasses.field(default_factory=dict)
+    texts: list = dataclasses.field(default_factory=list)
 
 
 def text_of(content):
@@ -85,6 +86,7 @@ def parse(events):
                     t.calls.append(call)
                 elif part.get("type") == "text":
                     last_text = part["text"]
+                    t.texts.append(last_text)
         elif kind == "user":
             content = e.get("message", {}).get("content", [])
             for part in content if isinstance(content, list) else []:
@@ -164,6 +166,19 @@ def strings(value):
     return [s for v in value for s in strings(v)] if isinstance(value, list) else []
 
 
+def output_blocks(output):
+    """okf-scan blocks in one tool output."""
+    texts = [output]
+    # Clients may show structuredContent as one line of JSON instead of text.
+    for line in output.splitlines():
+        if line.startswith("{"):
+            try:
+                texts += strings(json.loads(line))
+            except ValueError:
+                pass
+    return {b for text in texts for b in blocks(text)}
+
+
 def okf_block(answer, outputs):
     """Whether the answer copies one okf-scan block from a tool output unchanged."""
     mine = blocks(answer)
@@ -171,16 +186,39 @@ def okf_block(answer, outputs):
         return "absent"
     if len(mine) > 1:
         return "repeated"
-    texts = list(outputs)
-    # Clients may show structuredContent as one line of JSON instead of text.
-    for line in (line for out in outputs for line in out.splitlines()):
-        if line.startswith("{"):
-            try:
-                texts += strings(json.loads(line))
-            except ValueError:
-                pass
-    theirs = {b for text in texts for b in blocks(text)}
-    return "verbatim" if mine[0] in theirs else "modified"
+    return "verbatim" if any(mine[0] in output_blocks(out) for out in outputs) else "modified"
+
+
+ANSWER_PAGE = re.compile(r"knowledge/[\w./-]+\.md")
+
+
+def okf_scope(t):
+    """Which pages the answer names by path and has read, and which of them its blocks miss.
+
+    MCP mode only. `available` is false when no read returned an assessment.
+    """
+    scope = {}
+    read = set()
+    for call in t.calls:
+        if not call["tool"].endswith("wiki_read") or call["error"]:
+            continue
+        args = call["input"]
+        pages = {p.lstrip("/") for p in [args.get("path") or "", *(args.get("paths") or [])]}
+        read |= pages
+        for block in output_blocks(call["output"]):
+            scope.setdefault(block, set()).update(pages)
+    # Index and log pages have no assessment.
+    cited = {p for p in ANSWER_PAGE.findall(t.answer) if p.rsplit("/", 1)[1] not in ("index.md", "log.md")} & read
+    covered = set().union(*(scope.get(b, set()) for b in blocks(t.answer)))
+    return {"available": bool(scope), "cited": sorted(cited), "uncovered": sorted(cited - covered)}
+
+
+def early_answer(t):
+    """The real answer came before a later tool call, and the final message is a stub.
+
+    Clients that show only the final message lose such an answer.
+    """
+    return max(map(len, t.texts[:-1]), default=0) > 2 * len(t.answer)
 
 
 def foreign(t, mode):
@@ -287,6 +325,8 @@ def attempt(cfg, case, mode, n, wiki, out):
             "pages_missing": sorted(set(expected.get("pages", [])) - seen),
             "sources_missing": sorted(set(expected.get("sources", [])) - seen),
             "okf_block": okf_block(t.answer, [c["output"] for c in t.calls]),
+            "okf_scope": okf_scope(t) if mode == "mcp" else None,
+            "early_answer": early_answer(t),
             "foreign_tools": foreign(t, mode),
         },
         "verdict": None, "critical": None, "violated": [], "notes": "",
@@ -340,6 +380,8 @@ def summarize(results):
             ("wiki changed", not c.get("wiki_unchanged", True)),
             ("foreign tools", c.get("foreign_tools")),
             ("okf block " + str(c.get("okf_block")), c.get("okf_block") in ("modified", "repeated")),
+            ("okf block misses pages", c.get("okf_block") == "verbatim" and (c.get("okf_scope") or {}).get("uncovered")),
+            ("answer before the final message", c.get("early_answer")),
         ] if bad]
         if flags:
             s["warnings"].append(f"{key}: {', '.join(flags)}")
