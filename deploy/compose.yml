@@ -41,6 +41,8 @@ services:
       WIKI_NAME: ${WIKI_NAME:-wiki}
       WIKI_DESCRIPTION: ${WIKI_DESCRIPTION:-}
       WIKI_ADDR: 0.0.0.0:8080
+      # Ссылки ведут на ту же ветку, которую забирает git-sync.
+      WIKI_BASE_URL: ${WIKI_WEB_URL:+${WIKI_WEB_URL}/${WIKI_REF:-HEAD}${WIKI_SUBDIR:-}/}
     # В образе нет curl, /healthz опрашивает сам бинарник. Нужен образ новее 0.2.0.
     healthcheck:
       test: ["CMD", "/llm-wiki-mcp", "--healthcheck"]
