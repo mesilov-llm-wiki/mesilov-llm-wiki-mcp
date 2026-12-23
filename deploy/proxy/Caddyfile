@@ -1,0 +1,36 @@
+{
+	admin off
+	auto_https off
+	# Клиент, который обращается по IP, не передаёт имя сервера.
+	default_sni {$PROXY_SERVER_NAME:localhost}
+}
+
+:8080 {
+	{$PROXY_TLS}
+
+	# Отказ должен стоять внутри handle и первым: отдельная директива respond
+	# выполняется после handle, и запросы без токена доходили бы до вики.
+	@denied not header Authorization "Bearer {$PROXY_TOKEN}"
+	handle @denied {
+		respond 401
+	}
+
+	# /hr/mcp ведёт на контейнер wiki-hr. Список вики здесь не ведётся.
+	@wiki path_regexp ^/([a-z0-9][a-z0-9-]*)(/mcp|/healthz)$
+	handle @wiki {
+		rewrite * {re.wiki.2}
+		reverse_proxy wiki-{re.wiki.1}:8080 {
+			header_up -Authorization
+		}
+	}
+
+	handle {
+		respond 404
+	}
+}
+
+# Только для healthcheck внутри контейнера.
+http://127.0.0.1:8081 {
+	bind 127.0.0.1
+	respond 200
+}

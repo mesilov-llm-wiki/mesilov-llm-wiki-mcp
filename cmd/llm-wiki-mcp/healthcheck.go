@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-// Shorter than the timeout in deploy/compose.yml, so that the reason reaches
+// Shorter than the timeout in deploy/wiki/compose.yml, so that the reason reaches
 // the container's health log.
 const healthTimeout = 3 * time.Second
 

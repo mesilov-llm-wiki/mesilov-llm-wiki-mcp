@@ -1,0 +1,35 @@
+# Общий прокси для всех вики хоста: один порт, проверка токена, путь /<имя>/mcp.
+# Инструкция: docs/deploy.md. Запускается первым: создаёт сеть для вики.
+name: ${PROXY_PROJECT:-llm-wiki-proxy}
+
+services:
+  proxy:
+    image: caddy:2.11.9
+    user: "65533:65533"
+    restart: unless-stopped
+    read_only: true
+    environment:
+      PROXY_TOKEN: ${PROXY_TOKEN:?set PROXY_TOKEN in .env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+    # Caddy хранит здесь служебные файлы, сохранять их не нужно.
+    tmpfs:
+      - /config:uid=65533,gid=65533,mode=0700
+      - /data:uid=65533,gid=65533,mode=0700
+    ports:
+      - "${PROXY_PUBLISH:-127.0.0.1}:${PROXY_PORT:-8443}:8080"
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:8081/"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+      start_interval: 1s
+    networks:
+      - wikis
+
+networks:
+  # Не подключайте сюда посторонние контейнеры: внутри сети серверы вики
+  # доступны без токена.
+  wikis:
+    name: ${PROXY_NETWORK:-llm-wiki-proxy}

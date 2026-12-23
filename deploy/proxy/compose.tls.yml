@@ -1,0 +1,15 @@
+# TLS с вашим сертификатом. Подключается через COMPOSE_FILE в .env.
+services:
+  proxy:
+    environment:
+      PROXY_TLS: tls /run/secrets/tls-crt /run/secrets/tls-key
+      PROXY_SERVER_NAME: ${PROXY_SERVER_NAME:?set PROXY_SERVER_NAME in .env}
+    secrets:
+      - tls-crt
+      - tls-key
+
+secrets:
+  tls-crt:
+    file: ./secrets/tls.crt
+  tls-key:
+    file: ./secrets/tls.key

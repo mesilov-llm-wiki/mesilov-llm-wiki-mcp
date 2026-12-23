@@ -3,7 +3,7 @@
 Usage: python3 scripts/smoke_deploy.py <mcp-image>
 
 Needs Docker with Compose v2, Git and passwordless sudo (or root) to give the
-token file to UID 65533, as an operator would. Publishes MCP on 127.0.0.1 only.
+token file to UID 65533, as an operator would. Publishes the proxy on 127.0.0.1 only.
 """
 import json
 import os
@@ -19,16 +19,31 @@ import uuid
 from urllib.request import Request, urlopen
 
 ROOT = Path(__file__).resolve().parents[1]
-DEPLOY = ROOT / "deploy"
+WIKI = ROOT / "deploy/wiki"
+PROXY = ROOT / "deploy/proxy"
 ARTICLE = "knowledge/analytics/results-review.md"
 SYNC_UID = 65533
+TOKEN = "smoke-" + uuid.uuid4().hex
+AUTH = {"Authorization": "Bearer " + TOKEN}
 
 
-def run(*args, env=None, timeout=180):
-    result = subprocess.run(args, env=env, capture_output=True, text=True, timeout=timeout)
+def run(*args, env=None, cwd=None, timeout=180):
+    result = subprocess.run(args, env=env, cwd=cwd, capture_output=True, text=True, timeout=timeout)
     if result.returncode:
         raise RuntimeError(f"{' '.join(map(str, args))}: {result.stderr.strip()}")
     return result.stdout.strip()
+
+
+def proxy_kit(work):
+    """The proxy project on its own network and port, next to any real installation."""
+    name = "smoke-proxy-" + uuid.uuid4().hex[:8]
+    port = free_port()
+    env = dict(os.environ, PROXY_PROJECT=name, PROXY_NETWORK=name, PROXY_TOKEN=TOKEN, PROXY_PORT=port)
+    for key in ("COMPOSE_FILE", "COMPOSE_PROJECT_NAME", "PROXY_PUBLISH", "PROXY_TLS", "PROXY_SERVER_NAME"):
+        env.pop(key, None)
+    compose = ["docker", "compose", "--project-directory", str(PROXY), "--env-file", os.devnull,
+               "-f", str(PROXY / "compose.yml")]
+    return compose, env, port
 
 
 def git(repo, *args):
@@ -37,7 +52,7 @@ def git(repo, *args):
 
 def post(base, body, host=None):
     headers = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream",
-               "MCP-Protocol-Version": "2025-11-25"}
+               "MCP-Protocol-Version": "2025-11-25", **AUTH}
     if host:
         headers["Host"] = host
     req = Request(base + "/mcp", json.dumps(body).encode(), headers=headers)
@@ -58,7 +73,7 @@ def text(response):
 
 def healthz(base):
     try:
-        with urlopen(base + "/healthz", timeout=2) as response:
+        with urlopen(Request(base + "/healthz", headers=AUTH), timeout=2) as response:
             return response.status
     except OSError as err:
         return getattr(err, "code", None) or type(err).__name__
@@ -73,38 +88,31 @@ def wait_health(cid, want, timeout=90):
     print(f"{want} {time.monotonic() - started:.1f}s after push")
 
 
-def check_include(work, image):
-    """The kit as part of a project with LiteLLM, as docs/deploy.md shows."""
-    (work / "wiki.env").write_text("WIKI_REPO=https://git.example.invalid/wiki.git\n"
-                                   "WIKI_NAME=included\nWIKI_GIT_USERNAME=smoke\n")
-    parent = work / "parent.yml"
-    parent.write_text(f"""
-name: parent
-include:
-  - path:
-      - {DEPLOY}/compose.yml
-      - {DEPLOY}/compose.https.yml
-    env_file: wiki.env
-services:
-  litellm:
-    image: {image}
-    depends_on:
-      mcp:
-        condition: service_healthy
-""")
-    env = {k: v for k, v in os.environ.items() if not k.startswith(("WIKI_", "MCP_", "COMPOSE_"))}
-    config = json.loads(run("docker", "compose", "-f", str(parent), "config", "--format", "json", env=env))
-    assert set(config["services"]) == {"git-sync", "mcp", "litellm"}, config["services"].keys()
-    mcp = config["services"]["mcp"]
+def check_config():
+    """What Compose makes of the smallest .env an operator can write."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("WIKI_", "MCP_", "COMPOSE_", "PROXY_"))}
+
+    def config(**settings):
+        return json.loads(run("docker", "compose", "--project-directory", str(WIKI), "--env-file", os.devnull,
+                              "-f", str(WIKI / "compose.yml"), "config", "--format", "json", env=dict(env, **settings)))
+
+    got = config(WIKI_REPO="https://git.example.invalid/wiki.git", WIKI_SLUG="hr")
+    mcp = got["services"]["mcp"]
     assert not mcp.get("ports"), mcp["ports"]
-    assert mcp["environment"]["WIKI_NAME"] == "included", mcp["environment"]
+    assert mcp["container_name"] == "wiki-hr", mcp
+    assert mcp["environment"]["WIKI_NAME"] == "hr", mcp["environment"]
     assert mcp["environment"]["WIKI_BASE_URL"] == "", mcp["environment"]
-    assert config["secrets"]["git-token"]["file"] == str(DEPLOY / "secrets/git-token"), config["secrets"]
+    try:
+        config(WIKI_REPO="https://git.example.invalid/wiki.git")
+    except RuntimeError as err:
+        assert "WIKI_SLUG" in str(err), err
+    else:
+        raise AssertionError("a wiki without WIKI_SLUG is accepted")
 
 
 def check_gaps(compose, env, base):
     """Turn on the gap log, then read, keep and clear it as docs/deploy.md says."""
-    compose = [*compose, "-f", str(DEPLOY / "compose.gaps.yml")]
+    compose = [*compose, "-f", str(WIKI / "compose.gaps.yml")]
 
     def report(question):
         text(call(base, "report_gap", {"question": question, "reason": "not_found"}))
@@ -133,11 +141,11 @@ def check_gaps(compose, env, base):
 def check_analytics(compose, env, base):
     """Turn on analytics next to the gap log, then clear it as docs/analytics.md says."""
     # The level alone does nothing: the kit passes it on only with the file.
-    run(*compose, "-f", str(DEPLOY / "compose.gaps.yml"), "up", "-d", "--wait",
+    run(*compose, "-f", str(WIKI / "compose.gaps.yml"), "up", "-d", "--wait",
         env=dict(env, WIKI_ANALYTICS="queries"))
     call(base, "wiki_search", {"query": "zzyzx"})
-    gaps = [*compose, "-f", str(DEPLOY / "compose.gaps.yml")]
-    compose = [*gaps, "-f", str(DEPLOY / "compose.analytics.yml")]
+    gaps = [*compose, "-f", str(WIKI / "compose.gaps.yml")]
+    compose = [*gaps, "-f", str(WIKI / "compose.analytics.yml")]
 
     def log(name="analytics"):
         out = run("bash", "-o", "pipefail", "-c", f'"$@" cp mcp:/logs/{name}.jsonl - | tar -xO', "bash", *compose, env=env)
@@ -220,7 +228,6 @@ secrets:
   git-token:
     file: {token}
 """)
-    (work / "empty.env").write_text("")
     return bare, clone
 
 
@@ -233,17 +240,25 @@ def free_port():
 def check(image, work):
     bare, clone = prepare(work, image)
     name, tag = image.rsplit(":", 1)
+    proxy, proxy_env, port = proxy_kit(work)
+    slug = "smoke-" + uuid.uuid4().hex[:8]
+    base = f"http://127.0.0.1:{port}/{slug}"
     env = dict(os.environ, COMPOSE_PROJECT_NAME="smoke-deploy-" + uuid.uuid4().hex[:8],
                WIKI_REPO="file:///repo", WIKI_REF="main", WIKI_SYNC_PERIOD="1s",
                WIKI_WEB_URL="https://git.example.invalid/wiki/blob",
-               WIKI_GIT_USERNAME="smoke", MCP_IMAGE=name, MCP_VERSION=tag, MCP_PORT=free_port())
+               WIKI_SLUG=slug, PROXY_NETWORK=proxy_env["PROXY_NETWORK"],
+               WIKI_GIT_USERNAME="smoke", MCP_IMAGE=name, MCP_VERSION=tag)
     env.pop("COMPOSE_FILE", None)
     env.pop("WIKI_ANALYTICS", None)
-    compose = ["docker", "compose", "--project-directory", str(DEPLOY), "--env-file", str(work / "empty.env"),
-               "-f", str(DEPLOY / "compose.yml"), "-f", str(DEPLOY / "compose.https.yml"),
+    compose = ["docker", "compose", "--project-directory", str(WIKI), "--env-file", os.devnull,
+               "-f", str(WIKI / "compose.yml"), "-f", str(WIKI / "compose.https.yml"),
                "-f", str(work / "override.yml")]
-    check_include(work, image)
+    check_config()
     try:
+        # The proxy goes first: it creates the network.
+        run(*proxy, "up", "-d", "--wait", env=proxy_env)
+        address = run(*proxy, "port", "proxy", "8080", env=proxy_env)
+        assert address == f"127.0.0.1:{port}", address
         started = time.monotonic()
         # The dependent service asks once, so it succeeds only if Compose
         # started it after mcp was ready.
@@ -251,7 +266,7 @@ def check(image, work):
         run(*compose, "up", "-d", "--wait", env=env)
         cid = run(*compose, "ps", "-q", "mcp", env=env)
         ports = json.loads(run("docker", "inspect", "-f", "{{json .NetworkSettings.Ports}}", cid))
-        assert not any(ports.values()), f"MCP port is published by default: {ports}"
+        assert not any(ports.values()), f"MCP port is published: {ports}"
         tools = run(*compose, "exec", "-T", "git-sync", "curl", "-fsS", "http://mcp:8080/mcp",
                     "-H", "Content-Type: application/json", "-H", "Accept: application/json, text/event-stream",
                     "-H", "MCP-Protocol-Version: 2025-11-25",
@@ -259,23 +274,7 @@ def check(image, work):
         assert {"wiki_overview", "wiki_read", "wiki_search"} == {
             tool["name"] for tool in json.loads(tools)["result"]["tools"]}, tools
 
-        # An existing installation behind a remote LiteLLM adds this file.
-        compose += ["-f", str(DEPLOY / "compose.publish.yml")]
-        run(*compose, "up", "-d", "--wait", env=env)
-        base = None
-        while time.monotonic() - started < 120:
-            try:
-                address = run(*compose, "port", "mcp", "8080", env=env)
-            except RuntimeError:
-                address = ""
-            if address:
-                assert address.startswith("127.0.0.1:"), address
-                base = "http://" + address
-                if healthz(base) == 200:
-                    break
-            time.sleep(0.5)
-        else:
-            raise RuntimeError("MCP did not become healthy")
+        assert healthz(base) == 200
         print(f"ready {time.monotonic() - started:.1f}s after up")
 
         assert "Отчёты и сравнение площадок" in text(call(base, "wiki_read", {"path": ARTICLE}))
@@ -357,11 +356,12 @@ def check(image, work):
         raise
     finally:
         # With the gap log file, so that down also removes its volume.
-        compose += ["-f", str(DEPLOY / "compose.gaps.yml")]
+        compose += ["-f", str(WIKI / "compose.gaps.yml")]
         subprocess.run([*compose, "down", "-v", "--remove-orphans"], env=env, capture_output=True, timeout=120)
+        subprocess.run([*proxy, "down", "-v"], env=proxy_env, capture_output=True, timeout=60)
 
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
         check(sys.argv[1], Path(tmp))
-    print("Deploy kit, git-sync delivery, health states, closed port, include, gap log, analytics log, token secret, loopback publish and Host check OK")
+    print("Deploy kit, git-sync delivery, health states, closed port, gap log, analytics log, token secret, proxy and Host check OK")
