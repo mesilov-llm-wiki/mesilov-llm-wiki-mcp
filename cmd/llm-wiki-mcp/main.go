@@ -40,6 +40,15 @@ func run() error {
 		defer gaps.Close()
 		opts.Gaps = gaps
 	}
+	analytics, err := cfg.OpenAnalytics(gaps)
+	if err != nil {
+		return fmt.Errorf("cannot open analytics log: %w", err)
+	}
+	if analytics != nil {
+		defer analytics.Close()
+		opts.Analytics = analytics
+		opts.LogQueries = cfg.Analytics == "queries"
+	}
 	srv := server.New(opts)
 	if cfg.Transport == "stdio" {
 		return srv.Run(context.Background(), &mcp.StdioTransport{})

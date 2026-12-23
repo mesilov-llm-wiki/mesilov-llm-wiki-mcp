@@ -72,6 +72,8 @@ stdio — клиент сам запускает контейнер:
 | `--allow-any-host` | `WIKI_ALLOW_ANY_HOST` | `false`, защита Host включена |
 | `--report-gaps` | `WIKI_REPORT_GAPS` | `false` |
 | `--gap-log` | `WIKI_GAP_LOG` | обязателен при `--report-gaps` |
+| `--analytics` | `WIKI_ANALYTICS` | `off`, также `pages` и `queries`, см. [docs/analytics.md](docs/analytics.md) |
+| `--analytics-log` | `WIKI_ANALYTICS_LOG` | обязателен при `pages` и `queries` |
 | `--healthcheck` | нет | проверить работающий сервер и выйти, см. [docs/docker.md](docs/docker.md#проверка-здоровья) |
 
 ## Документация
@@ -81,6 +83,7 @@ stdio — клиент сам запускает контейнер:
 - [Docker-образ](docs/docker.md)
 - [Инструменты](docs/tools.md)
 - [Эксплуатация](docs/operations.md): обновление вики, журналы, `report_gap`, прокси
+- [Аналитика использования](docs/analytics.md): что читают, что ищут и чего не находят
 - [Поиск](docs/search.md): устройство, регрессионная проверка, замеры
 - [Совместимость с клиентами](docs/compatibility.md)
 - [Разработка и выпуск](docs/development.md)

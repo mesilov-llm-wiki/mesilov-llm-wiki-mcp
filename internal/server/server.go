@@ -1,4 +1,4 @@
-// Package server exposes the read-only wiki and optional feedback log via MCP.
+// Package server exposes the read-only wiki and optional logs via MCP.
 package server
 
 import (
@@ -45,8 +45,12 @@ var validID = regexp.MustCompile(`^[A-Za-z0-9._-]{1,128}$`)
 type Options struct {
 	Root, Name, Description string
 	Logs, Gaps              io.Writer
-	Now                     func() time.Time
-	Searcher                search.Searcher
+	// Analytics receives one record per search or read, nil disables it.
+	Analytics io.Writer
+	// LogQueries adds the search text to analytics records.
+	LogQueries bool
+	Now        func() time.Time
+	Searcher   search.Searcher
 }
 type service struct {
 	Options
@@ -60,6 +64,7 @@ type call struct {
 	now   time.Time
 	id    string
 	stats object
+	event object // analytics record, nil when none is due
 }
 type handler func(*call, object) *mcp.CallToolResult
 
@@ -132,6 +137,7 @@ func (s *service) wrap(name string, schema *jsonschema.Resolved, h handler) mcp.
 			c.stats["paths"] = 0
 		}
 		r := s.invoke(c, schema, req.Params.Arguments, h)
+		s.track(c, r.IsError)
 		size := 0
 		for _, block := range r.Content {
 			if tc, ok := block.(*mcp.TextContent); ok {
@@ -169,6 +175,7 @@ func (s *service) invoke(c *call, schema *jsonschema.Resolved, data json.RawMess
 		}
 		return c.fail("invalid_arguments", "Invalid arguments. Check the tool input schema.")
 	}
+	c.event = s.event(c, in)
 	w, err := corpus.Open(s.Root)
 	if err != nil {
 		return c.fail("wiki_unavailable", "Wiki unavailable. Check root index.md and OKF 0.3.")
@@ -211,6 +218,13 @@ func (s *service) search(c *call, in object) *mcp.CallToolResult {
 		return c.fail("search_failed", "Search failed. Provide words or a quoted phrase and check wiki availability.")
 	}
 	c.stats["matches"] = r.Total
+	if c.event != nil {
+		shown := make([]string, len(r.Hits))
+		for i, h := range r.Hits {
+			shown[i] = h.Path
+		}
+		c.event["matches"], c.event["shown"] = r.Total, shown
+	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "Matching files: %d\n", r.Total)
 	if r.Total == 0 {

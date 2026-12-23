@@ -64,17 +64,24 @@ class DistributionTest(unittest.TestCase):
         self.assertNotIn("ports", sync)
         self.assertEqual(mcp["healthcheck"]["test"], ["CMD", "/llm-wiki-mcp", "--healthcheck"])
         env = (ROOT / "deploy/.env.example").read_text()
-        self.assertNotRegex(env, r"(?m)^COMPOSE_FILE=.*(publish|gaps)")
-        self.assertFalse([k for k in mcp["environment"] if "GAP" in k])
+        self.assertNotRegex(env, r"(?m)^COMPOSE_FILE=.*(publish|gaps|analytics)")
+        self.assertFalse([k for k in mcp["environment"] if "GAP" in k or "ANALYTICS" in k])
         self.assertEqual(set(base["volumes"]), {"wiki"})
         gaps = self.compose("compose.gaps.yml")
         self.assertEqual(gaps["services"], {"mcp": {
             "environment": {"WIKI_REPORT_GAPS": "true", "WIKI_GAP_LOG": "/logs/gaps.jsonl"},
             "volumes": ["logs:/logs"]}})
         self.assertEqual(set(gaps["volumes"]), {"logs"})
+        analytics = self.compose("compose.analytics.yml")
+        self.assertEqual(analytics["services"], {"mcp": {
+            "environment": {"WIKI_ANALYTICS": "${WIKI_ANALYTICS:-pages}",
+                            "WIKI_ANALYTICS_LOG": "/logs/analytics.jsonl"},
+            "volumes": ["logs:/logs"]}})
+        self.assertEqual(analytics["volumes"], gaps["volumes"])
+        self.assertNotRegex(env, r"(?m)^WIKI_ANALYTICS=")
         self.assertNotRegex(env, r"(?m)^MCP_PUBLISH=")
         for name in ["compose.yml", "compose.ssh.yml", "compose.https.yml", "compose.publish.yml",
-                     "compose.gaps.yml"]:
+                     "compose.gaps.yml", "compose.analytics.yml"]:
             services = self.compose(name)["services"]
             self.assertEqual(set(services) - {"git-sync", "mcp"}, set(), name)
             mcp = services.get("mcp", {})
