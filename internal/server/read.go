@@ -135,6 +135,7 @@ func (s *service) read(c *call, in object) *mcp.CallToolResult {
 	}
 	var pages []*page.Page
 	var blocks []mcp.Content
+	var served []string
 	for _, name := range names {
 		if name == "." {
 			name = "/"
@@ -150,8 +151,11 @@ func (s *service) read(c *call, in object) *mcp.CallToolResult {
 		switch f.Kind {
 		case corpus.Directory:
 			body, e = directory(c.w, name)
+			// The slash separates browsing from reading a page in analytics.
+			served = append(served, strings.TrimPrefix(f.Path, ".")+"/")
 		case corpus.Binary:
 			body = fmt.Sprintf("%s (%s, %d bytes). Binary content is not served.", name, f.MIME, f.Size)
+			served = append(served, f.Path)
 			if line := s.urlLine(name); line != "" {
 				body += "\n" + line
 			}
@@ -162,12 +166,16 @@ func (s *service) read(c *call, in object) *mcp.CallToolResult {
 			if err != nil {
 				return c.fail("invalid_offset", err.Error())
 			}
+			served = append(served, f.Path)
 			body, e = s.readText(c, f, p, x, in["include_backlinks"] == true)
 		}
 		if e != nil {
 			return c.fail("read_failed", "Could not read wiki")
 		}
 		blocks = append(blocks, &mcp.TextContent{Text: body})
+	}
+	if c.event != nil {
+		c.event["read"] = served
 	}
 	scan := trust.Scan(c.w, pages, c.now)
 	if scan != nil {

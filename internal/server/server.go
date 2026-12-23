@@ -1,4 +1,4 @@
-// Package server exposes the read-only wiki and optional feedback log via MCP.
+// Package server exposes the read-only wiki and optional logs via MCP.
 package server
 
 import (
@@ -52,6 +52,10 @@ type Options struct {
 	// Empty means that responses carry no page URLs.
 	BaseURL    string
 	Logs, Gaps io.Writer
+	// Analytics receives one record per search or read, nil disables it.
+	Analytics io.Writer
+	// LogQueries adds the search text to analytics records.
+	LogQueries bool
 	Now        func() time.Time
 	Searcher   search.Searcher
 }
@@ -67,6 +71,7 @@ type call struct {
 	now   time.Time
 	id    string
 	stats object
+	event object // analytics record, nil when none is due
 }
 type handler func(*call, object) *mcp.CallToolResult
 
@@ -108,7 +113,7 @@ func New(o Options) *mcp.Server {
 	}
 	add("wiki_overview", "Start here for the index, schema and reading instructions. Set include_status for status and stale counts.", `{"type":"object","properties":{"include_status":{"type":"boolean"}},"additionalProperties":false}`, s.overview)
 	add("wiki_search", "Find words or exact phrases in double quotes. Search knowledge, raw sources or all. Knowledge and all include glossary hints with discouraged _Avoid_ names. Retry with synonyms.", `{"type":"object","properties":{"query":{"type":"string"},"scope":{"type":"string","enum":["knowledge","raw","all"]},"limit":{"type":"integer"}},"required":["query"],"additionalProperties":false}`, s.search)
-	add("wiki_read", "Use path (offset starts at 1, limit counts lines) or paths for up to ten pages together. Footnotes map to sources by ID. Set include_backlinks: true to find incoming links. structuredContent.okf_scan holds the assessment. Copy the full separate first assessment block from content when present.", `{
+	add("wiki_read", "Use path (offset starts at 1, limit counts lines) or paths for up to ten pages together. Footnotes map to sources by ID. Set include_backlinks: true to find incoming links. structuredContent.okf_scan holds the assessment of the pages in this call; content starts with the same assessment as a separate Markdown block. The final answer needs exactly one such block, unchanged, covering all wiki pages it relies on: if they came from several calls, read them together once more with paths and copy the block of that call.", `{
  "type":"object","properties":{
  "path":{"type":"string"},"paths":{"type":"array","items":{"type":"string"},"minItems":1,"maxItems":10},
  "limit":{"type":"integer"},"offset":{"type":"integer"},"include_backlinks":{"type":"boolean"}},
@@ -155,6 +160,7 @@ func (s *service) wrap(name string, schema *jsonschema.Resolved, h handler) mcp.
 			c.stats["paths"] = 0
 		}
 		r := s.invoke(c, schema, req.Params.Arguments, h)
+		s.track(c, r.IsError)
 		size := 0
 		for _, block := range r.Content {
 			if tc, ok := block.(*mcp.TextContent); ok {
@@ -192,6 +198,7 @@ func (s *service) invoke(c *call, schema *jsonschema.Resolved, data json.RawMess
 		}
 		return c.fail("invalid_arguments", "Invalid arguments. Check the tool input schema.")
 	}
+	c.event = s.event(c, in)
 	w, err := corpus.Open(s.Root)
 	if err != nil {
 		return c.fail("wiki_unavailable", "Wiki unavailable. Check root index.md and OKF 0.3.")
@@ -234,6 +241,13 @@ func (s *service) search(c *call, in object) *mcp.CallToolResult {
 		return c.fail("search_failed", "Search failed. Provide words or a quoted phrase and check wiki availability.")
 	}
 	c.stats["matches"] = r.Total
+	if c.event != nil {
+		shown := make([]string, len(r.Hits))
+		for i, h := range r.Hits {
+			shown[i] = h.Path
+		}
+		c.event["matches"], c.event["shown"] = r.Total, shown
+	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "Matching files: %d\n", r.Total)
 	if r.Total == 0 {

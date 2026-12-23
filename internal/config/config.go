@@ -18,6 +18,8 @@ import (
 type Config struct {
 	Root, Name, Description, BaseURL, Transport, Addr, GapLog string
 	ReportGaps, AllowAnyHost, HealthCheck                     bool
+	// Analytics is off, pages or queries.
+	Analytics, AnalyticsLog string
 }
 
 func Parse(args []string, env func(string) string) (Config, error) {
@@ -31,6 +33,8 @@ func Parse(args []string, env func(string) string) (Config, error) {
 	flags.StringVar(&c.Transport, "transport", env("WIKI_TRANSPORT"), "http or stdio")
 	flags.StringVar(&c.Addr, "addr", env("WIKI_ADDR"), "HTTP address")
 	flags.StringVar(&c.GapLog, "gap-log", env("WIKI_GAP_LOG"), "external log file")
+	flags.StringVar(&c.Analytics, "analytics", env("WIKI_ANALYTICS"), "off, pages or queries")
+	flags.StringVar(&c.AnalyticsLog, "analytics-log", env("WIKI_ANALYTICS_LOG"), "external analytics log file")
 	flags.BoolVar(&c.ReportGaps, "report-gaps", false, "enable gap reports")
 	flags.BoolVar(&c.AllowAnyHost, "allow-any-host", false, "disable Host check")
 	// No environment variable: set for the container, it would turn the server
@@ -92,6 +96,17 @@ func Parse(args []string, env func(string) string) (Config, error) {
 	if c.ReportGaps && c.GapLog == "" {
 		return c, errors.New("--gap-log or WIKI_GAP_LOG required for gap reporting")
 	}
+	switch c.Analytics {
+	case "":
+		c.Analytics = "off"
+	case "off":
+	case "pages", "queries":
+		if c.AnalyticsLog == "" {
+			return c, errors.New("--analytics-log or WIKI_ANALYTICS_LOG required for usage analytics")
+		}
+	default:
+		return c, errors.New("--analytics or WIKI_ANALYTICS must be off, pages or queries")
+	}
 	w, err := corpus.Open(c.Root)
 	if err != nil {
 		return c, err
@@ -115,14 +130,44 @@ func baseURL(value string) (string, error) {
 	return strings.TrimRight(escaped, "/") + "/", nil
 }
 
-// OpenGaps resolves the parent before creating anything. Keep the final open
-// relative to that directory, and never follow a link at the destination.
+// OpenGaps returns nil when gap reports are disabled.
 func (c Config) OpenGaps() (*os.File, error) {
 	if !c.ReportGaps {
 		return nil, nil
 	}
-	invalid := errors.New("gap log must be a regular file outside the wiki")
-	root, err := filepath.EvalSymlinks(c.Root)
+	return openLog(c.Root, c.GapLog, "gap log")
+}
+
+// OpenAnalytics returns nil when analytics is off. The gap log, if open, must
+// be another file: the two logs hold different records and retention terms.
+func (c Config) OpenAnalytics(gaps *os.File) (*os.File, error) {
+	if c.Analytics == "" || c.Analytics == "off" {
+		return nil, nil
+	}
+	f, err := openLog(c.Root, c.AnalyticsLog, "analytics log")
+	if err != nil || gaps == nil {
+		return f, err
+	}
+	a, err := f.Stat()
+	if err == nil {
+		var b fs.FileInfo
+		if b, err = gaps.Stat(); err == nil && os.SameFile(a, b) {
+			err = errors.New("analytics log and gap log must be different files")
+		}
+	}
+	if err != nil {
+		f.Close()
+		return nil, err
+	}
+	return f, nil
+}
+
+// openLog resolves the parent before creating anything. Keep the final open
+// relative to that directory, and never follow a link at the destination.
+// O_APPEND lets the operator truncate the file while the server runs.
+func openLog(wiki, name, what string) (*os.File, error) {
+	invalid := errors.New(what + " must be a regular file outside the wiki")
+	root, err := filepath.EvalSymlinks(wiki)
 	if err != nil {
 		return nil, err
 	}
@@ -130,7 +175,7 @@ func (c Config) OpenGaps() (*os.File, error) {
 	if err != nil {
 		return nil, err
 	}
-	parent, base := filepath.Split(c.GapLog)
+	parent, base := filepath.Split(name)
 	if parent == "" {
 		parent = "."
 	}
