@@ -1,4 +1,4 @@
-Report a gap once, at the end of your answer, when the wiki does not let you answer the user's question or a part of it they need, after you have checked the index, searched with synonyms and read the available evidence. Describe only the missing part, without personal data, secrets or quotations. Explain the limitation to the user as well, even if logging fails.
+Report a gap once by calling the report_gap tool before you write your final answer; describing the gap in the answer text does not record it. Do this when the wiki does not let you answer the user's question or a part of it they need, after you have checked the index, searched with synonyms and read the available evidence. Describe only the missing part, without personal data, secrets or quotations. Explain the limitation to the user as well, even if logging fails.
 
 Do not report when the question is ambiguous and you ask the user to clarify, even if some readings of it are not covered; when an empty search was followed by a search or page that answered; or when access failed or a tool returned an error.
 
