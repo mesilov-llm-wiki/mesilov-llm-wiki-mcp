@@ -49,7 +49,10 @@ Milestone — это объём будущего релиза. Название 
 Назначить: `gh issue edit <N> --milestone v0.2.0`.
 Список: `gh api repos/{owner}/{repo}/milestones -q '.[].title'`.
 
-Релиз выпускают, когда все issue milestone закрыты. Тег `vX.Y.Z` на `main`
+Релиз ведут по issue из шаблона `.github/ISSUE_TEMPLATE/release.md`
+в том же milestone. Его выпускают, когда остальные issue milestone закрыты.
+PR выпуска ссылается на свою issue через `Refs #<N>`, а не `Closes #<N>`:
+её закрывают после публикации и проверки. Тег `vX.Y.Z` на `main`
 запускает `.github/workflows/release.yml`: бинарники и образ
 `ghcr.io/mesilov-llm-wiki/mcp`. Тег ставь только по прямой команде
 пользователя. После релиза закрой milestone.
