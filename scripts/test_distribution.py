@@ -46,7 +46,7 @@ class DistributionTest(unittest.TestCase):
                          ["USER 65532:65532"])
 
     def compose(self, name):
-        return yaml.load((ROOT / "deploy" / name).read_text(), Loader=yaml.BaseLoader)
+        return yaml.load((ROOT / "deploy/wiki" / name).read_text(), Loader=yaml.BaseLoader)
 
     def test_deploy_kit(self):
         base = self.compose("compose.yml")
@@ -58,18 +58,20 @@ class DistributionTest(unittest.TestCase):
         self.assertEqual(mcp["read_only"], "true")
         self.assertEqual(sync["user"], mcp["user"])
         self.assertNotIn("ports", mcp)
-        self.assertEqual(self.compose("compose.publish.yml")["services"],
-                         {"mcp": {"ports": ["${MCP_PUBLISH:-127.0.0.1}:${MCP_PORT:-8080}:8080"]}})
+        # The name is unique on the host, so two wikis cannot share a path.
+        self.assertEqual(mcp["container_name"], "wiki-${WIKI_SLUG:?set WIKI_SLUG in .env}")
+        self.assertNotIn("name", base)
+        self.assertEqual(base["networks"]["proxy"]["external"], "true")
         self.assertTrue(mcp["environment"]["WIKI_ROOT"].startswith("/git/current"))
         # Page links must follow the branch git-sync pulls, not a second setting.
         self.assertEqual(sync["environment"]["GITSYNC_REF"], "${WIKI_REF:-HEAD}")
         self.assertEqual(mcp["environment"]["WIKI_BASE_URL"],
                          "${WIKI_WEB_URL:+${WIKI_WEB_URL}/${WIKI_REF:-HEAD}${WIKI_SUBDIR:-}/}")
-        self.assertNotRegex((ROOT / "deploy/.env.example").read_text(), r"(?m)^WIKI_WEB_URL=")
+        self.assertNotRegex((ROOT / "deploy/wiki/.env.example").read_text(), r"(?m)^WIKI_WEB_URL=")
         self.assertNotIn("ports", sync)
         self.assertEqual(mcp["healthcheck"]["test"], ["CMD", "/llm-wiki-mcp", "--healthcheck"])
-        env = (ROOT / "deploy/.env.example").read_text()
-        self.assertNotRegex(env, r"(?m)^COMPOSE_FILE=.*(publish|gaps|analytics)")
+        env = (ROOT / "deploy/wiki/.env.example").read_text()
+        self.assertNotRegex(env, r"(?m)^COMPOSE_FILE=.*(gaps|analytics)")
         self.assertFalse([k for k in mcp["environment"] if "GAP" in k or "ANALYTICS" in k])
         self.assertEqual(set(base["volumes"]), {"wiki"})
         gaps = self.compose("compose.gaps.yml")
@@ -84,19 +86,36 @@ class DistributionTest(unittest.TestCase):
             "volumes": ["logs:/logs"]}})
         self.assertEqual(analytics["volumes"], gaps["volumes"])
         self.assertNotRegex(env, r"(?m)^WIKI_ANALYTICS=")
-        self.assertNotRegex(env, r"(?m)^MCP_PUBLISH=")
-        for name in ["compose.yml", "compose.ssh.yml", "compose.https.yml", "compose.publish.yml",
+        self.assertRegex(env, r"(?m)^WIKI_SLUG=[a-z0-9][a-z0-9-]*$")
+        for name in ["compose.yml", "compose.ssh.yml", "compose.https.yml",
                      "compose.gaps.yml", "compose.analytics.yml"]:
             services = self.compose(name)["services"]
             self.assertEqual(set(services) - {"git-sync", "mcp"}, set(), name)
             mcp = services.get("mcp", {})
             self.assertNotIn("secrets", mcp, name)
+            self.assertNotIn("ports", mcp, name)
             self.assertFalse([k for k in mcp.get("environment", {}) if k.startswith("GITSYNC_")], name)
 
+    def test_proxy_kit(self):
+        proxy = self.compose("../proxy/compose.yml")
+        service = proxy["services"]["proxy"]
+        self.assertRegex(service["image"], r"^caddy:2\.\d+\.\d+$")
+        self.assertEqual(service["environment"]["PROXY_TOKEN"], "${PROXY_TOKEN:?set PROXY_TOKEN in .env}")
+        self.assertEqual(service["ports"], ["${PROXY_PUBLISH:-127.0.0.1}:${PROXY_PORT:-8443}:8080"])
+        self.assertEqual(proxy["networks"]["wikis"]["name"],
+                         self.compose("compose.yml")["networks"]["proxy"]["name"])
+        env = (ROOT / "deploy/proxy/.env.example").read_text()
+        self.assertRegex(env, r"(?m)^PROXY_TOKEN=$")
+        self.assertRegex(env, r"(?m)^COMPOSE_FILE=.*compose\.tls\.yml$")
+        self.assertNotRegex(env, r"(?m)^PROXY_PUBLISH=")
+        for path in ["proxy/.env", "wiki/.env", "proxy/secrets/tls.key", "wiki/secrets/git-ssh-key"]:
+            ignored = subprocess.run(["git", "check-ignore", "-q", "deploy/" + path], cwd=ROOT)
+            self.assertEqual(ignored.returncode, 0, path)
+
     def test_example_versions(self):
-        compose = (ROOT / "deploy/compose.yml").read_text()
+        compose = (ROOT / "deploy/wiki/compose.yml").read_text()
         version = re.search(r"\$\{MCP_VERSION:-(\d+\.\d+\.\d+)\}", compose).group(1)
-        env = (ROOT / "deploy/.env.example").read_text()
+        env = (ROOT / "deploy/wiki/.env.example").read_text()
         self.assertEqual(re.findall(r"(?m)^MCP_VERSION=(.+)$", env), [version])
         deploy = (ROOT / "docs/deploy.md").read_text()
         self.assertEqual(set(re.findall(r"--branch v(\S+)", deploy)), {version})

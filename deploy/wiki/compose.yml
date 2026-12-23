@@ -1,7 +1,7 @@
 # Комплект развёртывания MCP-сервера одной вики из Git-репозитория.
-# Порт MCP на хосте публикует только compose.publish.yml.
+# Порт MCP на хосте не публикуется: клиенты ходят через прокси из deploy/proxy.
 # Инструкция: docs/deploy.md. Запуск: docker compose up -d (не docker stack deploy).
-name: ${COMPOSE_PROJECT_NAME:-llm-wiki-mcp}
+# Имя проекта — имя каталога, поэтому у каждой вики свой каталог.
 
 services:
   git-sync:
@@ -30,6 +30,9 @@ services:
 
   mcp:
     image: ${MCP_IMAGE:-ghcr.io/mesilov-llm-wiki/mcp}:${MCP_VERSION:-0.2.0}
+    # По этому имени вики находит прокси. Имя контейнера уникально на хосте,
+    # поэтому две вики не могут отвечать по одному пути.
+    container_name: wiki-${WIKI_SLUG:?set WIKI_SLUG in .env}
     user: "65533:65533"
     restart: unless-stopped
     read_only: true
@@ -38,7 +41,7 @@ services:
         condition: service_healthy
     environment:
       WIKI_ROOT: /git/current${WIKI_SUBDIR:-}
-      WIKI_NAME: ${WIKI_NAME:-wiki}
+      WIKI_NAME: ${WIKI_NAME:-${WIKI_SLUG}}
       WIKI_DESCRIPTION: ${WIKI_DESCRIPTION:-}
       WIKI_ADDR: 0.0.0.0:8080
       # Ссылки ведут на ту же ветку, которую забирает git-sync.
@@ -53,6 +56,15 @@ services:
       start_interval: 1s
     volumes:
       - wiki:/git:ro
+    networks:
+      - default
+      - proxy
 
 volumes:
   wiki: {}
+
+networks:
+  # Сеть создаёт проект прокси, поэтому его запускают первым.
+  proxy:
+    external: true
+    name: ${PROXY_NETWORK:-llm-wiki-proxy}

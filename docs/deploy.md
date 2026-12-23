@@ -1,25 +1,32 @@
 # Развёртывание для LiteLLM
 
-Комплект `deploy/` поднимает на хосте с Docker MCP-сервер одной вики
-из Git-репозитория. Новые коммиты вики доходят до сервера без
-перезапуска. Хост стоит внутри корпоративной сети и снаружи недоступен,
-а из интернета виден только LiteLLM Proxy на периметре. Аутентификацию,
-права и учёт берут на себя виртуальные ключи LiteLLM. У самого MCP-сервера
-аутентификации нет, поэтому порт на хосте по умолчанию закрыт.
+Комплект `deploy/` поднимает на хосте с Docker одну или несколько вики
+из Git-репозиториев. Новые коммиты доходят до сервера без перезапуска.
+Хост стоит внутри корпоративной сети и снаружи недоступен. LiteLLM Proxy
+работает на другом хосте и подключается к одному порту.
 
-| Где работает LiteLLM | Что подключить | Адрес для LiteLLM |
-|---|---|---|
-| На другом хосте | `compose.publish.yml`, [установка](#установка) | `http://<внутренний IP>:8080/mcp` |
-| На том же Docker-хосте | комплект через `include`, [раздел ниже](#litellm-на-том-же-хосте) | `http://mcp:8080/mcp` |
+```
+LiteLLM ──► хост с вики, один порт
+              прокси: TLS и проверка токена
+                /hr/mcp     → вики hr
+                /sales/mcp  → вики sales
+```
+
+Кто из сотрудников какую вики видит, решают виртуальные ключи LiteLLM.
+У самого MCP-сервера аутентификации нет, поэтому его порт на хосте закрыт,
+а запросы принимает только прокси. Для одной вики схема та же: вторая
+добавится без изменения адреса первой.
 
 ## Как это устроено
 
-В Compose-проекте два готовых образа, собирать ничего не нужно.
-
-| Сервис | Образ | Что делает |
+| Каталог комплекта | Сколько на хосте | Сервисы |
 |---|---|---|
-| `git-sync` | `registry.k8s.io/git-sync/git-sync:v4.8.1` | Забирает ветку вики в том `wiki` и атомарно переключает ссылку `/git/current` на новую ревизию |
-| `mcp` | `ghcr.io/mesilov-llm-wiki/mcp` | Читает том только для чтения и отдаёт `/mcp` и `/healthz` на порт `8080` |
+| `deploy/proxy` | один | `proxy` — Caddy, проверяет токен и по имени из пути находит вики |
+| `deploy/wiki` | по одному на вики | `git-sync` забирает ветку вики в том `wiki` и атомарно переключает ссылку `/git/current` на новую ревизию. `mcp` читает том только для чтения и отдаёт `/mcp` и `/healthz` |
+
+Каждый каталог — отдельный Compose-проект из готовых образов, собирать
+ничего не нужно. Вики запускаются, обновляются и удаляются независимо,
+прокси при этом не перезапускается и настраивать его не нужно.
 
 Сервер открывает корень вики заново на каждый вызов. Поэтому следующий
 вызов после переключения ссылки уже видит новую ревизию, а начатый вызов
@@ -38,149 +45,181 @@
 - Linux с Docker Engine 25 или новее и Compose v2. Для пробного запуска
   подходит и Docker Desktop на macOS: комплект работает так же, а
   замечание про `ufw` и iptables ниже к нему не относится.
-- Исходящий доступ к `ghcr.io`, `registry.k8s.io` и Git-серверу вики.
-- Если порт опубликован, входящий доступ к нему только с адресов LiteLLM. Docker публикует
-  порты через собственные правила iptables и обходит `ufw`, поэтому
-  ограничивайте доступ сетью или файрволом перед хостом.
+- Исходящий доступ к `ghcr.io`, `registry.k8s.io`, Docker Hub и Git-серверу вики.
+- Входящий доступ к порту прокси только с адресов LiteLLM. Токен
+  не заменяет это ограничение. Docker публикует порты через собственные
+  правила iptables и обходит `ufw`, поэтому ограничивайте доступ сетью
+  или файрволом перед хостом.
 - Запуск через `docker compose`. `docker stack deploy` не подходит: Swarm
   публикует порты на всех интерфейсах и игнорирует адрес публикации.
 
 ## Установка
 
-Шаги описывают LiteLLM на другом хосте.
+В примере вики `hr` на хосте `wiki.example.internal` с внутренним
+IP `10.0.0.5`.
 
-1. Скачайте комплект из тега выпуска:
+### 1. Скачайте комплект
 
-   ```sh
-   git clone --depth 1 --branch v0.2.0 https://github.com/mesilov-llm-wiki/mesilov-llm-wiki-mcp.git
-   cd mesilov-llm-wiki-mcp/deploy
-   cp .env.example .env
-   ```
+Возьмите его из тега выпуска. Для прокси и каждой вики сделайте свою копию:
 
-2. Заполните `.env`. Обязательна только `WIKI_REPO`. Остальные переменные
-   описаны в самом файле.
-
-   | Переменная | Значение |
-   |---|---|
-   | `COMPOSE_FILE` | `compose.yml` для публичного репозитория, `compose.yml:compose.ssh.yml` для SSH, `compose.yml:compose.https.yml` для токена. Для публикации порта добавьте в конец `:compose.publish.yml` |
-   | `WIKI_REPO` | Адрес репозитория |
-   | `WIKI_REF` | Ветка или тег, по умолчанию ветка репозитория по умолчанию |
-   | `WIKI_SUBDIR` | Путь к вики внутри репозитория, например `/wiki` |
-   | `WIKI_WEB_URL` | Адрес просмотра файлов в браузере без ветки. Включает [ссылки на страницы](#ссылки-на-страницы) |
-   | `WIKI_SYNC_PERIOD` | Период опроса, по умолчанию `60s` |
-   | `WIKI_NAME`, `WIKI_DESCRIPTION` | Имя и описание, которые видит клиент |
-   | `MCP_VERSION` | Версия образа сервера |
-   | `MCP_PUBLISH`, `MCP_PORT` | Адрес и порт публикации, по умолчанию `127.0.0.1:8080`. Действуют только с `compose.publish.yml` |
-
-   В корне вики должны быть `knowledge/` и `index.md` с `okf_version: "0.3"`.
-
-3. Положите учётные данные в `deploy/secrets/`. Контейнер `git-sync`
-   работает от UID 65533, а Compose монтирует файлы секретов без смены
-   владельца. Поэтому файлы должны принадлежать UID 65533.
-
-   SSH (`compose.ssh.yml`), ключ развёртывания только на чтение:
-
-   ```sh
-   sudo install -o 65533 -g 65533 -m 0400 ~/wiki-deploy-key secrets/git-ssh-key
-   ssh-keyscan gitlab.example.com > secrets/known_hosts
-   ```
-
-   HTTPS (`compose.https.yml`): токен с правом чтения репозитория и имя
-   пользователя в `WIKI_GIT_USERNAME`, например `oauth2` для GitLab.
-
-   ```sh
-   sudo install -o 65533 -g 65533 -m 0400 /dev/stdin secrets/git-token <<< "$TOKEN"
-   ```
-
-4. Опубликуйте порт для LiteLLM: добавьте `compose.publish.yml`
-   в `COMPOSE_FILE` и укажите внутренний IP хоста:
-
-   ```sh
-   COMPOSE_FILE=compose.yml:compose.ssh.yml:compose.publish.yml
-   MCP_PUBLISH=10.0.0.5
-   ```
-
-   Не указывайте публичный адрес и `0.0.0.0`:
-   вики станет доступна всем без аутентификации. Если менять адрес
-   на работающей установке, `docker compose up -d` пересоздаст контейнер
-   `mcp`, и сервер на несколько секунд станет недоступен.
-
-5. Запустите и проверьте:
-
-   ```sh
-   docker compose up -d --wait
-   docker compose ps
-   curl -i http://10.0.0.5:8080/healthz
-   ```
-
-   Проверьте, что `/mcp` отдаёт инструменты вики. Сервер работает без
-   сессий, поэтому `initialize` перед запросом не нужен, но заголовки
-   `Accept` и `MCP-Protocol-Version` обязательны:
-
-   ```sh
-   curl -s http://10.0.0.5:8080/mcp \
-     -H 'Content-Type: application/json' \
-     -H 'Accept: application/json, text/event-stream' \
-     -H 'MCP-Protocol-Version: 2025-11-25' \
-     -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
-   ```
-
-   В ответе должны быть `wiki_overview`, `wiki_read` и `wiki_search`.
-
-   `docker compose up -d` ждёт первой синхронизации: `mcp` стартует, когда
-   healthcheck `git-sync` станет зелёным. С `--wait` команда ждёт ещё
-   и готовности `mcp`. Если синхронизация не удалась
-   за 10 минут, `git-sync` станет `unhealthy`, и `up` завершится ошибкой.
-   Причина будет в `docker compose logs git-sync`.
-
-## LiteLLM на том же хосте
-
-Порт на хосте не нужен: подключите комплект к Compose-проекту с LiteLLM,
-и прокси обратится к серверу по сети Compose. Скачайте комплект
-и положите учётные данные, как в шагах 1 и 3 [установки](#установка),
-а настройки вики запишите в отдельный файл, например `wiki.env`.
-
-```yaml
-include:
-  - path:
-      - mesilov-llm-wiki-mcp/deploy/compose.yml
-      - mesilov-llm-wiki-mcp/deploy/compose.ssh.yml
-    env_file: wiki.env
-
-services:
-  litellm:
-    # образ, конфигурация и порт LiteLLM
-    depends_on:
-      mcp:
-        condition: service_healthy
+```sh
+git clone --depth 1 --branch v0.2.0 https://github.com/mesilov-llm-wiki/mesilov-llm-wiki-mcp.git kit
+cp -r kit/deploy/proxy proxy
+cp -r kit/deploy/wiki hr
 ```
 
-Файлы комплекта перечисляйте в `path`: `COMPOSE_FILE` из `wiki.env`
-на `include` не действует. Файлы учётных данных берутся из
-`deploy/secrets/` комплекта. В `config.yaml` LiteLLM укажите
-`url: "http://mcp:8080/mcp"`, остальное — как в разделе
-[«Подключение LiteLLM»](#подключение-litellm).
+Имя каталога становится именем Compose-проекта, поэтому у каждой вики
+каталог должен называться по-своему.
 
-Закрытый порт не изолирует вику полностью. В обход LiteLLM её прочитают
-любой контейнер той же сети по адресу `http://mcp:8080/mcp` и, на Linux,
-процессы самого хоста по внутреннему IP контейнера. Не подключайте
-к этой сети посторонние контейнеры и не давайте доступ к хосту тем, кому
-нельзя видеть вику.
+### 2. Запустите прокси
+
+Это делают один раз на хост. Перейдите в каталог `proxy`, скопируйте
+`.env.example` в `.env` и заполните:
+
+| Переменная | Значение |
+|---|---|
+| `PROXY_TOKEN` | Токен для LiteLLM, создайте командой `openssl rand -hex 32` |
+| `PROXY_SERVER_NAME` | Имя хоста из сертификата |
+| `PROXY_PUBLISH` | Внутренний IP хоста, `10.0.0.5`. По умолчанию `127.0.0.1`. Не указывайте публичный адрес и `0.0.0.0` |
+| `PROXY_PORT` | Порт, по умолчанию `8443` |
+
+Положите сертификат с цепочкой и ключ. Контейнер работает от UID 65533,
+а Compose монтирует секреты без смены владельца, поэтому файлы должны
+принадлежать этому пользователю:
+
+```sh
+sudo install -o 65533 -g 65533 -m 0400 ~/wiki.crt secrets/tls.crt
+sudo install -o 65533 -g 65533 -m 0400 ~/wiki.key secrets/tls.key
+```
+
+Запустите:
+
+```sh
+docker compose up -d --wait
+```
+
+Без TLS прокси тоже работает: уберите `:compose.tls.yml` из `COMPOSE_FILE`
+и обращайтесь по `http://`. Токен и ответы вики тогда идут по сети открытым
+текстом.
+
+### 3. Запустите вики
+
+Перейдите в каталог `hr`, скопируйте `.env.example` в `.env` и заполните.
+Обязательны `WIKI_SLUG` и `WIKI_REPO`:
+
+| Переменная | Значение |
+|---|---|
+| `WIKI_SLUG` | Имя вики в адресе, `hr`: строчные латинские буквы, цифры и дефис. На хосте не повторяется |
+| `WIKI_REPO` | Адрес репозитория |
+| `COMPOSE_FILE` | `compose.yml` для публичного репозитория, `compose.yml:compose.ssh.yml` для SSH, `compose.yml:compose.https.yml` для токена |
+| `WIKI_REF` | Ветка или тег, по умолчанию ветка репозитория по умолчанию |
+| `WIKI_SUBDIR` | Путь к вики внутри репозитория, например `/wiki` |
+| `WIKI_WEB_URL` | Адрес просмотра файлов в браузере без ветки. Включает [ссылки на страницы](#ссылки-на-страницы) |
+| `WIKI_SYNC_PERIOD` | Период опроса, по умолчанию `60s` |
+| `WIKI_NAME`, `WIKI_DESCRIPTION` | Имя и описание, которые видит клиент. Имя по умолчанию — `WIKI_SLUG` |
+| `MCP_VERSION` | Версия образа сервера |
+
+В корне вики должны быть `knowledge/` и `index.md` с `okf_version: "0.3"`.
+
+Положите в `secrets/` учётные данные репозитория, тоже для UID 65533.
+У каждой вики свой ключ: утечка одного не откроет остальные репозитории.
+
+SSH (`compose.ssh.yml`), ключ развёртывания только на чтение:
+
+```sh
+sudo install -o 65533 -g 65533 -m 0400 ~/wiki-deploy-key secrets/git-ssh-key
+ssh-keyscan gitlab.example.com > secrets/known_hosts
+```
+
+HTTPS (`compose.https.yml`): токен с правом чтения репозитория и имя
+пользователя в `WIKI_GIT_USERNAME`, например `oauth2` для GitLab.
+
+```sh
+sudo install -o 65533 -g 65533 -m 0400 /dev/stdin secrets/git-token <<< "$TOKEN"
+```
+
+Запустите:
+
+```sh
+docker compose up -d --wait
+```
+
+Команда ждёт первой синхронизации и готовности `mcp`. Если синхронизация
+не удалась за 10 минут, `git-sync` станет `unhealthy`, и `up` завершится
+ошибкой. Причина будет в `docker compose logs git-sync`.
+
+### 4. Проверьте
+
+С хоста LiteLLM. `company-ca.crt` — сертификат вашего центра сертификации,
+для публичного сертификата `--cacert` не нужен:
+
+```sh
+curl --cacert company-ca.crt -i https://wiki.example.internal:8443/hr/healthz \
+  -H "Authorization: Bearer $PROXY_TOKEN"
+```
+
+Ответ должен быть 200, а без заголовка `Authorization` — 401. Проверьте,
+что `/mcp` отдаёт инструменты вики. Сервер работает без сессий, поэтому
+`initialize` перед запросом не нужен, но заголовки `Accept`
+и `MCP-Protocol-Version` обязательны:
+
+```sh
+curl --cacert company-ca.crt -s https://wiki.example.internal:8443/hr/mcp \
+  -H "Authorization: Bearer $PROXY_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -H 'Accept: application/json, text/event-stream' \
+  -H 'MCP-Protocol-Version: 2025-11-25' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
+```
+
+В ответе должны быть `wiki_overview`, `wiki_read` и `wiki_search`.
+
+### Ещё одна вики
+
+Повторите шаг 3 в новом каталоге, например `cp -r kit/deploy/wiki sales`,
+со своими `WIKI_SLUG`, `WIKI_REPO` и ключом. Затем
+[зарегистрируйте её в LiteLLM](#подключение-litellm). Прокси трогать
+не нужно. Если имя уже занято, запуск завершится ошибкой
+`container name … is already in use`.
+
+Чтобы убрать вики, удалите её из LiteLLM и выполните в её каталоге
+`docker compose down`. С `-v` команда удалит и тома, вместе с журналами.
 
 ## Подключение LiteLLM
 
-Зарегистрируйте сервер в `config.yaml` LiteLLM. Имя сервера становится
-префиксом инструментов (`team_wiki-wiki_search`): используйте латиницу,
+Зарегистрируйте вики в `config.yaml` LiteLLM. Имя сервера становится
+префиксом инструментов (`hr_wiki-wiki_search`): используйте латиницу,
 цифры и `_`. `transport` указывайте явно.
 
 ```yaml
 mcp_servers:
-  team_wiki:
-    url: "http://10.0.0.5:8080/mcp"
+  hr_wiki:
+    url: "https://wiki.example.internal:8443/hr/mcp"
     transport: "http"
-    description: "Вики команды"
+    auth_type: "bearer_token"
+    auth_value: os.environ/WIKI_PROXY_TOKEN
+    description: "Вики отдела кадров"
     forward_client_meta: true
 ```
+
+Каждая вики — отдельная запись со своим адресом. Токен у всех один:
+передайте LiteLLM значение `PROXY_TOKEN` в переменной `WIKI_PROXY_TOKEN`.
+Он защищает вход на хост, а права сотрудников на отдельные вики задают
+ключи, см. ниже.
+
+Если сертификат прокси выдан внутренним центром сертификации, LiteLLM
+отклонит его, пока вы не добавите центр в доверенные. Соберите файл
+из публичных корневых сертификатов и своего:
+
+```sh
+docker run --rm --entrypoint python ghcr.io/berriai/litellm:v1.114.2 \
+  -c 'import certifi; print(certifi.contents())' > ca-bundle.pem
+cat company-ca.crt >> ca-bundle.pem
+```
+
+Смонтируйте его в контейнер LiteLLM и укажите путь в `SSL_CERT_FILE`.
+Только свой сертификат указывать нельзя: LiteLLM перестанет доверять
+провайдерам моделей.
 
 `forward_client_meta` передаёт серверу `question_id` клиента. Без неё LiteLLM
 молча отбрасывает его, и вызовы одного вопроса в журнале не связать. Настройка
@@ -193,17 +232,14 @@ mcp_servers:
 ```sh
 curl -X POST "https://litellm.example.com/key/generate" \
   -H "Authorization: Bearer $LITELLM_MASTER_KEY" -H "Content-Type: application/json" \
-  -d '{"object_permission": {"mcp_servers": ["team_wiki"]}}'
+  -d '{"object_permission": {"mcp_servers": ["hr_wiki"]}}'
 ```
 
 Чтобы ключ без явного списка не получал доступ ко всем серверам, включите
 `general_settings.require_key_mcp_access_defined: true`. Клиенты
-подключаются к LiteLLM по адресу `https://litellm.example.com/mcp/team_wiki`
+подключаются к LiteLLM по адресу `https://litellm.example.com/mcp/hr_wiki`
 с заголовком `x-litellm-api-key: Bearer <ключ>`. Подробности — в
 [документации LiteLLM](https://docs.litellm.ai/docs/mcp_control).
-
-Защита Host у сервера срабатывает только на loopback-адресах, поэтому
-`--allow-any-host` для обращений по IP хоста не нужен.
 
 LiteLLM сохраняет в своей базе каждый вызов вместе с аргументами, в том
 числе тексты запросов к вики. Как получить из них еженедельный отчёт
@@ -229,7 +265,7 @@ DeepSeek Harness (DSH) подключается не к серверу, а к Li
 
 По адресу `/mcp` LiteLLM отдаёт инструменты всех серверов, доступных
 ключу. DSH добавляет к имени свой префикс, поэтому инструмент выглядит
-как `mcp__team__team_wiki-wiki_search`. Эти имена нужны, если вы
+как `mcp__team__hr_wiki-wiki_search`. Эти имена нужны, если вы
 ограничиваете набор инструментов агента. Инструкции сервера DSH
 добавляет в системный промпт.
 
@@ -255,20 +291,7 @@ Healthcheck сервиса `mcp` опрашивает `/healthz`. `docker compos
 сервис станет `unhealthy`, а после исправления в репозитории вики снова
 `healthy`. Контейнер при этом не перезапускается.
 
-Чтобы другой сервис того же проекта дождался готовности вики:
-
-```yaml
-depends_on:
-  mcp:
-    condition: service_healthy
-```
-
-Условие действует только при запуске. Когда `mcp` становится `unhealthy`:
-
-- уже запущенные зависимые сервисы продолжают работать, а вызовы
-  инструментов вики возвращают ошибку;
-- новый запуск зависимого сервиса через `docker compose up` завершится
-  ошибкой, пока `mcp` не станет `healthy`.
+Другие вики это не затрагивает.
 
 Если вики не проходит OKF уже при старте, процесс `mcp` завершается,
 и Docker запускает его снова. В `ps` тогда может быть `restarting`,
@@ -307,8 +330,7 @@ depends_on:
 записывает вопрос и причину. По умолчанию журнал выключен.
 
 **Включение.** Добавьте `:compose.gaps.yml` в конец `COMPOSE_FILE`
-и выполните `docker compose up -d --wait`. При подключении через `include`
-добавьте файл в список `path`. Нужен образ новее 0.2.0. Журнал лежит
+и выполните `docker compose up -d --wait`. Нужен образ новее 0.2.0. Журнал лежит
 в томе `logs`, а не рядом с вики, и сохраняется при обновлении сервера.
 `docker compose down -v` удалит его вместе с томом вики.
 
@@ -335,14 +357,13 @@ docker compose cp mcp:/logs/gaps.jsonl - | tar -xO
 не удаляйте: он общий для обоих журналов. Обнулите файл, как описано
 в [analytics.md](analytics.md#доступ-и-срок-хранения), указав
 `/logs/gaps.jsonl`. Если журнал пробелов в томе один, остановите сервер,
-сохраните копию, если она нужна, и удалите том. `llm-wiki-mcp` — имя проекта, замените его, если задавали
-`COMPOSE_PROJECT_NAME` или подключали комплект через `include`.
+сохраните копию, если она нужна, и удалите том. `hr` — имя каталога вики.
 
 ```sh
 docker compose stop mcp
 docker compose cp mcp:/logs/gaps.jsonl - | tar -xO > gaps-backup.jsonl
 docker compose rm -f mcp
-docker volume rm llm-wiki-mcp_logs
+docker volume rm hr_logs
 docker compose up -d --wait
 ```
 
@@ -376,25 +397,35 @@ docker compose up -d --wait
   Сверьте шаблон с `deploy/` нового тега. Шаблон с healthcheck требует
   образ новее 0.2.0: старый не знает флага `--healthcheck`, и `mcp`
   всегда будет `unhealthy`.
-- **С 0.2.0 на новый шаблон.** Базовый файл больше не публикует порт MCP.
-  Если LiteLLM обращается по IP хоста, до `docker compose up -d` добавьте
-  `:compose.publish.yml` в конец `COMPOSE_FILE`. Без него `MCP_PUBLISH`
-  и `MCP_PORT` не действуют, предупреждения не будет. Проверьте, что
-  `docker compose config` показывает `ports` у `mcp`. Если вы убирали порт
-  своим файлом с `ports: !reset []`, он больше не нужен.
-- **Вторая вики на том же хосте.** Отдельный каталог с копией комплекта,
-  `compose.publish.yml`, свои `COMPOSE_PROJECT_NAME`, `MCP_PORT` и регистрация в LiteLLM.
+- **Прокси.** Версия Caddy закреплена в `compose.yml` комплекта. Возьмите
+  файлы из нового тега и выполните `docker compose up -d --wait`. На время
+  перезапуска недоступны все вики.
+- **Сертификат.** Замените файлы в `secrets/` прокси и выполните
+  `docker compose up -d --force-recreate --wait`.
+- **Токен.** Поменяйте `PROXY_TOKEN`, выполните `docker compose up -d --wait`
+  и обновите значение в LiteLLM. До этого вики для LiteLLM недоступны.
+- **С комплекта 0.2.0.** Порт сервера больше не публикуется, `MCP_PUBLISH`,
+  `MCP_PORT` и `COMPOSE_PROJECT_NAME` не нужны. Сохраните `.env` и `secrets/`,
+  остановите старую установку командой `docker compose down`, затем пройдите
+  [установку](#установка) и поменяйте `url` в LiteLLM. Вики загрузится
+  из Git заново.
 
 ## Диагностика
 
 | Признак | Причина |
 |---|---|
+| 401 | В запросе нет токена или он не совпадает с `PROXY_TOKEN` |
+| 404 от прокси | Путь не вида `/<имя>/mcp` или `/<имя>/healthz` |
+| 502 от прокси | Вики с таким именем не запущена. Сверьте путь с `WIKI_SLUG` и состояние её контейнеров |
+| `network llm-wiki-proxy … could not be found` | Вики запущена раньше прокси. Начните с [шага 2](#2-запустите-прокси) |
+| `container name … is already in use` | `WIKI_SLUG` занят другой вики этого хоста |
+| `CERTIFICATE_VERIFY_FAILED` в логах LiteLLM | LiteLLM не доверяет сертификату прокси, см. [подключение](#подключение-litellm) |
 | `/healthz` 503 | Ревизия вики не проходит OKF 0.3: нет `index.md` с версией или каталога `knowledge/`. Исправляют в репозитории вики |
 | `mcp` в состоянии `unhealthy`, `/healthz` 200 | Образ 0.2.0 или старше с новым шаблоном. Обновите `MCP_VERSION` |
 | `up` ждёт или `git-sync` в состоянии `unhealthy` | Неверный `WIKI_REPO`, нет доступа к Git-серверу или ключу |
-| `Permission denied` к ключу или токену | Файл в `deploy/secrets/` не принадлежит UID 65533 |
+| `Permission denied` к ключу или токену | Файл в `secrets/` не принадлежит UID 65533 |
 | `Host key verification failed` | В `secrets/known_hosts` нет ключа Git-сервера |
-| LiteLLM на другом хосте не подключается | В `COMPOSE_FILE` нет `compose.publish.yml`, `MCP_PUBLISH` остался `127.0.0.1` или файрвол не пускает адрес LiteLLM |
+| LiteLLM не подключается, в логах тайм-аут или отказ соединения | `PROXY_PUBLISH` остался `127.0.0.1` или файрвол не пускает адрес LiteLLM |
 | `mcp` перезапускается, в логах `cannot open gap log` или `cannot open analytics log` и `permission denied` | `compose.gaps.yml` подключён с образом 0.2.0 или старше, либо том `logs` создан таким образом. Обновите `MCP_VERSION` и удалите пустой том, как в [очистке](#журнал-пробелов) |
 | Новые коммиты не видны, в `docker compose logs git-sync` повторяется `error syncing repo, will retry` | Git-сервер недоступен. Сервер продолжает отдавать последнюю удачную ревизию, а `git-sync` остаётся `healthy`: его healthcheck отражает только первую синхронизацию. После восстановления опрос продолжится сам |
 | Ссылка из ответа возвращает 404 | В `WIKI_WEB_URL` лишний или пропущенный сегмент, например нет `/blob`. Git-сервер не понимает `HEAD`: задайте `WIKI_REF`. Страницу переименовали, или у сотрудника нет доступа к репозиторию |
