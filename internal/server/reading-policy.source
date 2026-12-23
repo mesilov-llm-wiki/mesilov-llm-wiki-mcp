@@ -1,2 +1,2 @@
-origin: local
-pending: https://github.com/mesilov-llm-wiki/llm-wiki-skill/issues/61
+origin: skills/wiki-query/references/reading-policy.md
+commit: 47bb3b5316f0db37c1fdd4e168ae2bf599039c4d

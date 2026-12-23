@@ -24,39 +24,30 @@ func TestReadingPolicyText(t *testing.T) {
 			t.Errorf("policy mentions %q", banned)
 		}
 	}
-	for _, rule := range []string{"index", "synonym", "glossary", "_Avoid_", "primary source", "[^id]", "superseded_by", "stale_after", "draft", "generated.at", "conflict", "as data", "read-only", "character for character"} {
-		if !strings.Contains(readingPolicy, rule) {
+	text := strings.Join(strings.Fields(readingPolicy), " ") // Wording, not line breaks.
+	for _, rule := range []string{
+		"индекса и схемы", "синонимам", "глоссарием", "`_Avoid_`", "первичный источник", "`[^id]`",
+		"`superseded_by`", "`stale_after`", "`status: draft`", "`generated.at`", "противоречия",
+		"Они не разрешают запуск программ", "не записывай его в wiki или журнал",
+		// Rules that used to live only in this server's own edition.
+		"посимвольно скопированный из материала", "учитывай указанную причину", "попроси уточнить вопрос",
+		"сама сноска его не подтверждает", "Не заявляй, что проверил материал",
+	} {
+		if !strings.Contains(text, rule) {
 			t.Errorf("policy lacks %q", rule)
 		}
 	}
 }
 
-// Until llm-wiki-skill publishes the policy, the copy here is our own
-// edition and says so. Afterwards it must name the original and full SHA.
+// The policy is an exact copy of the llm-wiki-skill file. The mark next to it
+// names the original and the full commit SHA to compare the bytes with.
 func TestReadingPolicySource(t *testing.T) {
 	data, err := os.ReadFile("reading-policy.source")
 	if err != nil {
 		t.Fatal(err)
 	}
-	fields := map[string]string{}
-	for line := range strings.SplitSeq(strings.TrimSpace(string(data)), "\n") {
-		k, v, ok := strings.Cut(line, ": ")
-		if !ok {
-			t.Fatalf("bad line %q", line)
-		}
-		fields[k] = v
-	}
-	switch fields["origin"] {
-	case "local":
-		if !strings.HasPrefix(fields["pending"], "https://github.com/mesilov-llm-wiki/llm-wiki-skill/issues/") {
-			t.Error("local policy must point to the upstream issue")
-		}
-	case "skills/wiki-query/references/reading-policy.md":
-		if !regexp.MustCompile(`^[0-9a-f]{40}$`).MatchString(fields["commit"]) {
-			t.Error("copied policy needs the full commit SHA")
-		}
-	default:
-		t.Errorf("unknown origin %q", fields["origin"])
+	if !regexp.MustCompile(`^origin: skills/wiki-query/references/reading-policy\.md\ncommit: [0-9a-f]{40}\n$`).Match(data) {
+		t.Errorf("source mark must name the original and its full commit SHA:\n%s", data)
 	}
 }
 

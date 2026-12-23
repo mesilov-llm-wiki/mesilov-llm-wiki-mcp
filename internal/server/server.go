@@ -21,8 +21,8 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// readingPolicy is the shared policy for local wiki-query and this server.
-// reading-policy.source records where the copy comes from.
+// readingPolicy is an exact copy of the policy that local wiki-query reads.
+// reading-policy.source records the original path and commit.
 //
 //go:embed reading-policy.md
 var readingPolicy string

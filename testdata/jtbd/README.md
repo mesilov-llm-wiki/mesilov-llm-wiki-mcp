@@ -7,7 +7,8 @@
 памятки `report_gap` для 0.3.0 — в [отдельном отчёте](gap-memo-0.3.0.md),
 проверка ссылок на страницы — в [отчёте о ссылках](page-links-0.3.0.md),
 блок `okf-scan` в ответе — в [отчёте о блоке](okf-block-0.3.0.md),
-противоречие источников в `report_gap` — в [отчёте о противоречии](gap-conflict-0.3.0.md).
+противоречие источников в `report_gap` — в [отчёте о противоречии](gap-conflict-0.3.0.md),
+парная приёмка общей политики чтения — в [отчёте о политике](shared-policy-0.3.0.md).
 
 - [60 вопросов для регрессионной проверки поиска](https://github.com/mesilov-llm-wiki/llm-wiki-tests/blob/1fe4bebb04a006ca1d65ee4bc26bbee9a011dae8/golden/search/hexlet-smm-bible.yaml)
 - [Снимок Hexlet и версия сканера](https://github.com/mesilov-llm-wiki/llm-wiki-tests/blob/1fe4bebb04a006ca1d65ee4bc26bbee9a011dae8/fixtures/hexlet-smm-bible.yaml)
@@ -84,9 +85,9 @@ diff -qr runs/J17-01/local runs/J17-01/mcp
 ```
 
 Повторите подготовку для каждого вопроса. Перед началом сохраните
-контрольные суммы файлов. Если `internal/server/reading-policy.source` указывает
-коммит навыка, проверьте копию политики по этому SHA. При `origin: local`
-запишите в отчёт SHA коммита MCP: политика взята из него.
+контрольные суммы файлов. Сверьте копию политики с файлом навыка по SHA
+из `internal/server/reading-policy.source`, команда — в
+[development.md](../../docs/development.md#политика-чтения).
 Соберите MCP и установите локальный навык с этого же коммита.
 
 1. Для каждого вопроса создайте две чистые сессии одной модели с одинаковыми
