@@ -88,6 +88,31 @@ class ParseTest(unittest.TestCase):
         self.assertEqual(jtbd.okf_block("Ответ.\n\n" + block + "\n\n" + block, outputs), "repeated")
         self.assertEqual(jtbd.okf_block("Ответ без ярлыка", outputs), "absent")
 
+    def test_okf_scope(self):
+        a, b, both = (LABEL.replace("frequency", name) for name in ("a", "b", "both"))
+        read_a = tool("mcp__wiki__wiki_read", {"path": "knowledge/a.md"}, a)
+        read_b = tool("mcp__wiki__wiki_read", {"path": "/knowledge/b.md"}, b, "t2")
+        read_both = tool("mcp__wiki__wiki_read", {"paths": ["knowledge/a.md", "knowledge/b.md"]}, both, "t3")
+        index = tool("mcp__wiki__wiki_read", {"path": "knowledge/index.md"}, "text", "t4")
+        cited = "[a](knowledge/a.md), [b](knowledge/b.md), knowledge/index.md, knowledge/unread.md\n\n"
+
+        def scope(answer, *calls):
+            return jtbd.okf_scope(jtbd.parse(transcript(answer, *calls)))
+
+        pages = ["knowledge/a.md", "knowledge/b.md"]
+        self.assertEqual(scope(cited + a, read_a, read_b, index),
+                         {"available": True, "cited": pages, "uncovered": pages[1:]})
+        self.assertEqual(scope(cited + both, read_a, read_b, read_both)["uncovered"], [])
+        self.assertEqual(scope(cited, read_a, read_b)["uncovered"], pages)
+        self.assertEqual(scope("knowledge/index.md", index), {"available": False, "cited": [], "uncovered": []})
+
+    def test_early_answer(self):
+        call = tool("mcp__wiki__report_gap", {"question": "q"}, "Gap recorded.")
+        events = transcript("Записано.", call)
+        self.assertFalse(jtbd.early_answer(jtbd.parse(events)))
+        events.insert(1, {"type": "assistant", "message": {"content": [{"type": "text", "text": "Полный ответ. " * 20}]}})
+        self.assertTrue(jtbd.early_answer(jtbd.parse(events)))
+
     def test_foreign_tools(self):
         events = transcript("A", tool("Read", {"file_path": "/w/x"}, "x"), tool("mcp__wiki__wiki_search", {"query": "q"}, "z", "t2"))
         t = jtbd.parse(events)
