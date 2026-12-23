@@ -29,7 +29,7 @@ services:
       - wiki:/git
 
   mcp:
-    image: ${MCP_IMAGE:-ghcr.io/mesilov-llm-wiki/mcp}:${MCP_VERSION:-0.2.0}
+    image: ${MCP_IMAGE:-ghcr.io/mesilov-llm-wiki/mcp}:${MCP_VERSION:-0.3.0}
     # По этому имени вики находит прокси. Имя контейнера уникально на хосте,
     # поэтому две вики не могут отвечать по одному пути.
     container_name: wiki-${WIKI_SLUG:?set WIKI_SLUG in .env}
@@ -46,7 +46,8 @@ services:
       WIKI_ADDR: 0.0.0.0:8080
       # Ссылки ведут на ту же ветку, которую забирает git-sync.
       WIKI_BASE_URL: ${WIKI_WEB_URL:+${WIKI_WEB_URL}/${WIKI_REF:-HEAD}${WIKI_SUBDIR:-}/}
-    # В образе нет curl, /healthz опрашивает сам бинарник. Нужен образ новее 0.2.0.
+    # В образе нет curl, /healthz опрашивает сам бинарник. Нужен образ 0.3.0
+    # или новее.
     healthcheck:
       test: ["CMD", "/llm-wiki-mcp", "--healthcheck"]
       interval: 10s

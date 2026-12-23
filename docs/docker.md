@@ -7,7 +7,7 @@
 ```sh
 docker run --rm --user "$(id -u):$(id -g)" -p 127.0.0.1:8080:8080 \
   -v "$PWD/wiki:/wiki:ro" \
-  ghcr.io/mesilov-llm-wiki/mcp:0.2.0 --wiki /wiki --addr 0.0.0.0:8080
+  ghcr.io/mesilov-llm-wiki/mcp:0.3.0 --wiki /wiki --addr 0.0.0.0:8080
 ```
 
 ## Что учитывать
@@ -41,7 +41,7 @@ docker run --rm --user "$(id -u):$(id -g)" -p 127.0.0.1:8080:8080 \
 ```sh
 docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges \
   -p 127.0.0.1:8080:8080 -v "$PWD/wiki:/wiki:ro" \
-  ghcr.io/mesilov-llm-wiki/mcp:0.2.0 --wiki /wiki --addr 0.0.0.0:8080
+  ghcr.io/mesilov-llm-wiki/mcp:0.3.0 --wiki /wiki --addr 0.0.0.0:8080
 ```
 
 ## Настройка через окружение
@@ -53,18 +53,18 @@ docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges \
 docker run --rm --user "$(id -u):$(id -g)" -p 127.0.0.1:8080:8080 \
   -v "$PWD/wiki:/wiki:ro" \
   -e WIKI_ROOT=/wiki -e WIKI_ADDR=0.0.0.0:8080 -e WIKI_NAME=team \
-  ghcr.io/mesilov-llm-wiki/mcp:0.2.0
+  ghcr.io/mesilov-llm-wiki/mcp:0.3.0
 ```
 
 Чтобы ответы содержали ссылки на страницы вики, добавьте
-`-e WIKI_BASE_URL=https://github.com/team/wiki/blob/main/`. Нужен образ новее
-0.2.0. Подробнее — в [tools.md](tools.md#адреса-страниц).
+`-e WIKI_BASE_URL=https://github.com/team/wiki/blob/main/`. Нужен образ 0.3.0
+или новее. Подробнее — в [tools.md](tools.md#адреса-страниц).
 
 ## Проверка здоровья
 
 `llm-wiki-mcp --healthcheck` один раз запрашивает `/healthz` работающего
 сервера и завершается с кодом 0, если ответ 200, иначе 1 с причиной
-в stderr. Флаг есть в образах новее 0.2.0. Пример для своего Compose-файла:
+в stderr. Флаг есть в образах 0.3.0 и новее. Пример для своего Compose-файла:
 
 ```yaml
 services:
@@ -94,12 +94,12 @@ services:
 mkdir -p logs
 docker run --rm --user "$(id -u):$(id -g)" -p 127.0.0.1:8080:8080 \
   -v "$PWD/wiki:/wiki:ro" -v "$PWD/logs:/logs" \
-  ghcr.io/mesilov-llm-wiki/mcp:0.2.0 --wiki /wiki --addr 0.0.0.0:8080 \
+  ghcr.io/mesilov-llm-wiki/mcp:0.3.0 --wiki /wiki --addr 0.0.0.0:8080 \
   --report-gaps --gap-log /logs/gaps.jsonl
 ```
 
 Вместо каталога хоста подойдёт именованный том: `-v wiki-logs:/logs`.
-В образах новее 0.2.0 есть каталог `/logs`, и новый том наследует его
+В образах 0.3.0 и новее есть каталог `/logs`, и новый том наследует его
 права: писать могут `65532:65532`, пользователь образа, и `65533:65533`,
 пользователь [`deploy/`](deploy.md#журнал-пробелов). Флаг `--user` с другим
 UID для такого тома не подойдёт. Всегда подключайте в `/logs` том или
@@ -110,7 +110,7 @@ UID для такого тома не подойдёт. Всегда подкл�
 Клиент сам запускает контейнер. Флаг `-i` обязателен, порт не нужен.
 
 ```json
-{"mcpServers":{"team":{"command":"docker","args":["run","-i","--rm","-v","/srv/team:/wiki:ro","ghcr.io/mesilov-llm-wiki/mcp:0.2.0","--transport","stdio","--wiki","/wiki"]}}}
+{"mcpServers":{"team":{"command":"docker","args":["run","-i","--rm","-v","/srv/team:/wiki:ro","ghcr.io/mesilov-llm-wiki/mcp:0.3.0","--transport","stdio","--wiki","/wiki"]}}}
 ```
 
 ## Обновление вики
