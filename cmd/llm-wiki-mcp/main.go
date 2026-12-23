@@ -31,7 +31,7 @@ func run() error {
 	}
 	index := &search.Index{}
 	defer index.Close()
-	opts := server.Options{Root: cfg.Root, Name: cfg.Name, Description: cfg.Description, Logs: os.Stderr, Searcher: index}
+	opts := server.Options{Root: cfg.Root, Name: cfg.Name, Description: cfg.Description, BaseURL: cfg.BaseURL, Logs: os.Stderr, Searcher: index}
 	gaps, err := cfg.OpenGaps()
 	if err != nil {
 		return fmt.Errorf("cannot open gap log: %w", err)
@@ -39,6 +39,15 @@ func run() error {
 	if gaps != nil {
 		defer gaps.Close()
 		opts.Gaps = gaps
+	}
+	analytics, err := cfg.OpenAnalytics(gaps)
+	if err != nil {
+		return fmt.Errorf("cannot open analytics log: %w", err)
+	}
+	if analytics != nil {
+		defer analytics.Close()
+		opts.Analytics = analytics
+		opts.LogQueries = cfg.Analytics == "queries"
 	}
 	srv := server.New(opts)
 	if cfg.Transport == "stdio" {

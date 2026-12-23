@@ -85,6 +85,29 @@ func TestManualOrder(t *testing.T) {
 	}
 }
 
+// Models read pages in several calls and get several assessments; both texts
+// must say which one goes into the answer.
+func TestAssessmentRule(t *testing.T) {
+	c := connect(t, testwiki.Copy(t), io.Discard, nil)
+	list, err := c.ListTools(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(list.Tools, func(tool *mcp.Tool) bool { return tool.Name == "wiki_read" })
+	for name, text := range map[string]string{"instructions": instructions, "description": list.Tools[i].Description} {
+		for _, rule := range []string{"exactly one such block", "unchanged", "several calls", "copy the block of that call"} {
+			if !strings.Contains(text, rule) {
+				t.Errorf("%s lacks %q", name, rule)
+			}
+		}
+	}
+	for _, rule := range []string{"in your own words", "Never combine", "If no read returned a block"} {
+		if !strings.Contains(instructions, rule) {
+			t.Errorf("instructions lack %q", rule)
+		}
+	}
+}
+
 // Some clients, Claude Code among them, give the model only structuredContent
 // when a tool declares outputSchema. The text blocks must be there too.
 func TestStructuredContentCarriesText(t *testing.T) {

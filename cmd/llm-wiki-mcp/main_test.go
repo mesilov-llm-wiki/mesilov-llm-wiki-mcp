@@ -211,3 +211,39 @@ func TestRootSwapAndLogs(t *testing.T) {
 		})
 	}
 }
+
+func TestAnalyticsLog(t *testing.T) {
+	bin, dir, log := binary(t), testwiki.Copy(t), filepath.Join(t.TempDir(), "analytics.jsonl")
+	start := func(env ...string) *exec.Cmd {
+		cmd := exec.CommandContext(t.Context(), bin, "--transport", "stdio", "--wiki", dir)
+		cmd.Env = env
+		return cmd
+	}
+	for want, env := range map[string][]string{
+		"off, pages or queries":     {"WIKI_ANALYTICS=full", "WIKI_ANALYTICS_LOG=" + log},
+		"WIKI_ANALYTICS_LOG":        {"WIKI_ANALYTICS=pages"},
+		"cannot open analytics log": {"WIKI_ANALYTICS=pages", "WIKI_ANALYTICS_LOG=" + dir + "/knowledge/log"},
+	} {
+		cmd := start(env...)
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		if stdout, err := cmd.Output(); err == nil || len(stdout) != 0 || !strings.Contains(stderr.String(), want) {
+			t.Error(want, err, stderr.String())
+		}
+	}
+	for _, level := range []string{"off", "pages", "queries"} {
+		cli := client(t, &mcp.CommandTransport{Command: start("WIKI_ANALYTICS="+level, "WIKI_ANALYTICS_LOG="+log)})
+		call(t, cli, "wiki_search", args{"query": "zzyzx"}, nil, false)
+		cli.Close()
+		data, err := os.ReadFile(log)
+		if level == "off" {
+			if !os.IsNotExist(err) {
+				t.Fatal("log created at level off", err)
+			}
+			continue
+		}
+		if !bytes.Contains(data, []byte(`"matches":0`)) || bytes.Contains(data, []byte("zzyzx")) != (level == "queries") {
+			t.Fatalf("%s: %s", level, data)
+		}
+	}
+}

@@ -98,6 +98,7 @@ services:
     mcp = config["services"]["mcp"]
     assert not mcp.get("ports"), mcp["ports"]
     assert mcp["environment"]["WIKI_NAME"] == "included", mcp["environment"]
+    assert mcp["environment"]["WIKI_BASE_URL"] == "", mcp["environment"]
     assert config["secrets"]["git-token"]["file"] == str(DEPLOY / "secrets/git-token"), config["secrets"]
 
 
@@ -127,6 +128,50 @@ def check_gaps(compose, env, base):
     run(*compose, "up", "-d", "--wait", env=env)
     report("third")
     assert questions() == ["third"]
+
+
+def check_analytics(compose, env, base):
+    """Turn on analytics next to the gap log, then clear it as docs/analytics.md says."""
+    # The level alone does nothing: the kit passes it on only with the file.
+    run(*compose, "-f", str(DEPLOY / "compose.gaps.yml"), "up", "-d", "--wait",
+        env=dict(env, WIKI_ANALYTICS="queries"))
+    call(base, "wiki_search", {"query": "zzyzx"})
+    gaps = [*compose, "-f", str(DEPLOY / "compose.gaps.yml")]
+    compose = [*gaps, "-f", str(DEPLOY / "compose.analytics.yml")]
+
+    def log(name="analytics"):
+        out = run("bash", "-o", "pipefail", "-c", f'"$@" cp mcp:/logs/{name}.jsonl - | tar -xO', "bash", *compose, env=env)
+        return [json.loads(line) for line in out.splitlines()]
+
+    try:
+        log()
+    except RuntimeError:
+        pass
+    else:
+        raise AssertionError("analytics log exists without compose.analytics.yml")
+
+    run(*compose, "up", "-d", "--wait", env=env)
+    text(call(base, "wiki_search", {"query": "zzyzx"}))
+    text(call(base, "wiki_read", {"path": ARTICLE}))
+    search, read = log()
+    assert search["matches"] == 0 and "query" not in search, search
+    assert read["read"] == [ARTICLE], read
+
+    run(*compose, "up", "-d", "--wait", env=dict(env, WIKI_ANALYTICS="queries"))
+    text(call(base, "wiki_search", {"query": "zzyzx"}))
+    records = log()
+    assert len(records) == 3 and records[2]["query"] == "zzyzx", records
+
+    cid = run(*compose, "ps", "-q", "mcp", env=env)
+    before = run("docker", "inspect", "-f", "{{.State.StartedAt}}", cid)
+    reported = log("gaps")
+    assert reported, "the gap log is empty"
+    run("docker", "run", "--rm", "--network", "none", "-v", env["COMPOSE_PROJECT_NAME"] + "_logs:/logs",
+        "busybox:1.37", "truncate", "-s", "0", "/logs/analytics.jsonl")
+    text(call(base, "wiki_read", {"path": ARTICLE}))
+    assert [r["tool"] for r in log()] == ["wiki_read"], log()
+    assert log("gaps") == reported
+    assert run("docker", "inspect", "-f", "{{.State.StartedAt}}", cid) == before
 
 
 def give_to_sync_user(path):
@@ -190,8 +235,10 @@ def check(image, work):
     name, tag = image.rsplit(":", 1)
     env = dict(os.environ, COMPOSE_PROJECT_NAME="smoke-deploy-" + uuid.uuid4().hex[:8],
                WIKI_REPO="file:///repo", WIKI_REF="main", WIKI_SYNC_PERIOD="1s",
+               WIKI_WEB_URL="https://git.example.invalid/wiki/blob",
                WIKI_GIT_USERNAME="smoke", MCP_IMAGE=name, MCP_VERSION=tag, MCP_PORT=free_port())
     env.pop("COMPOSE_FILE", None)
+    env.pop("WIKI_ANALYTICS", None)
     compose = ["docker", "compose", "--project-directory", str(DEPLOY), "--env-file", str(work / "empty.env"),
                "-f", str(DEPLOY / "compose.yml"), "-f", str(DEPLOY / "compose.https.yml"),
                "-f", str(work / "override.yml")]
@@ -232,6 +279,9 @@ def check(image, work):
         print(f"ready {time.monotonic() - started:.1f}s after up")
 
         assert "Отчёты и сравнение площадок" in text(call(base, "wiki_read", {"path": ARTICLE}))
+        # WIKI_REF names the branch both for git-sync and for page links.
+        link = f"URL: https://git.example.invalid/wiki/blob/main/{ARTICLE}\n"
+        assert link in text(call(base, "wiki_read", {"path": ARTICLE}))
         # LiteLLM reaches the container by the host's IP, not by localhost.
         assert "Отчёты" in text(call(base, "wiki_read", {"path": ARTICLE}, host="192.0.2.10:8080"))
         hidden = call(base, "wiki_read", {"path": ".git"})
@@ -301,6 +351,7 @@ def check(image, work):
                       "label=com.docker.compose.project=" + env["COMPOSE_PROJECT_NAME"]).split()
         assert volumes == [env["COMPOSE_PROJECT_NAME"] + "_wiki"], volumes
         check_gaps(compose, env, base)
+        check_analytics(compose, env, base)
     except BaseException:
         print(run(*compose, "logs", "--no-color", "--tail", "80", env=env), file=sys.stderr)
         raise
@@ -313,4 +364,4 @@ def check(image, work):
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
         check(sys.argv[1], Path(tmp))
-    print("Deploy kit, git-sync delivery, health states, closed port, include, gap log, token secret, loopback publish and Host check OK")
+    print("Deploy kit, git-sync delivery, health states, closed port, include, gap log, analytics log, token secret, loopback publish and Host check OK")
