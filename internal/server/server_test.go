@@ -42,6 +42,16 @@ func connectWith(t *testing.T, o Options) *mcp.ClientSession {
 
 type args = map[string]any
 
+func openWiki(t *testing.T, dir string) *corpus.Wiki {
+	t.Helper()
+	w, err := corpus.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { w.Close() })
+	return w
+}
+
 func invokeTool(t *testing.T, c *mcp.ClientSession, name string, in args, id any, bad bool) *mcp.CallToolResult {
 	t.Helper()
 	r, e := c.CallTool(t.Context(), &mcp.CallToolParams{Name: name, Arguments: in, Meta: mcp.Meta{questionKey: id}})

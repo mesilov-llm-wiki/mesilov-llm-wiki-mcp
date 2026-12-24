@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -227,5 +228,113 @@ func TestOpenImage(t *testing.T) {
 		if f, _, err := w.OpenImage(name); err != ErrNotFound || f != nil {
 			t.Error(name, err)
 		}
+	}
+}
+
+func TestReadHead(t *testing.T) {
+	dir := testwiki.Copy(t)
+	for name, tc := range map[string]struct{ body, kind string }{
+		"raw/rune.txt":  {strings.Repeat("x", 8191) + "ё" + strings.Repeat("y", 9000), Text},
+		"raw/wide.txt":  {strings.Repeat("x", 8190) + "😀", Text},
+		"raw/exact.txt": {strings.Repeat("x", 8192), Text},
+		"raw/cut.txt":   {strings.Repeat("x", 8191) + "\xd1", Binary},
+		"raw/late.txt":  {strings.Repeat("x", 9000) + "\x00", Binary},
+		"raw/bad.txt":   {strings.Repeat("x", 8192) + "\x80\x80\x80\x80\x80", Binary},
+		"raw/empty.txt": {"", Text},
+	} {
+		testwiki.Write(t, dir, name, tc.body)
+		w, err := Open(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f, err := w.Read(name)
+		if err != nil || f.Kind != tc.kind || tc.kind == Text && f.Text != tc.body || tc.kind == Binary && f.Text != "" {
+			t.Error(name, f.Kind, len(f.Text), err)
+		}
+		w.Close()
+	}
+
+	// The file takes no disk space: only its size is large.
+	testwiki.Write(t, dir, "raw/big.pdf", testwiki.PDF)
+	const size = 100 << 20
+	if err := os.Truncate(filepath.Join(dir, "raw/big.pdf"), size); err != nil {
+		t.Fatal(err)
+	}
+	w, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	f, err := w.Read("raw/big.pdf")
+	runtime.ReadMemStats(&after)
+	if err != nil || f.Kind != Binary || f.Size != size {
+		t.Error(f.Kind, f.Size, err)
+	}
+	if used := after.TotalAlloc - before.TotalAlloc; used > 1<<20 {
+		t.Errorf("read %d bytes into memory to describe a binary file", used)
+	}
+}
+
+func TestOpenDocument(t *testing.T) {
+	dir, outside := testwiki.Copy(t), t.TempDir()
+	testwiki.Write(t, outside, "a.pdf", testwiki.PDF)
+	const limit = 1000
+	office := "application/vnd.openxmlformats-officedocument."
+	good := map[string][2]string{
+		"raw/a.pdf": {testwiki.PDF, "application/pdf"}, "raw/B.PDF": {testwiki.PDF, "application/pdf"},
+		"raw/Договор 1.docx": {testwiki.Zip, office + "wordprocessingml.document"}, "raw/a.dotx": {testwiki.Zip, office + "wordprocessingml.template"},
+		"raw/a.xlsx": {testwiki.Zip, office + "spreadsheetml.sheet"}, "raw/a.pptx": {testwiki.Zip, office + "presentationml.presentation"},
+		"raw/exact.pdf": {testwiki.PDF + strings.Repeat("x", limit-len(testwiki.PDF)), "application/pdf"},
+	}
+	bad := map[string]string{
+		"raw/html.pdf": "<html><script>", "raw/zip.pdf": testwiki.Zip, "raw/pdf.docx": testwiki.PDF, "raw/empty.pdf": "",
+		"raw/password.docx": testwiki.OLE, "raw/old.doc": testwiki.OLE, "raw/old.xls": testwiki.OLE,
+		"raw/a.zip": testwiki.Zip, "raw/a.docm": testwiki.Zip, "raw/a.xlsm": testwiki.Zip, "raw/a.dotm": testwiki.Zip, "raw/a.pptm": testwiki.Zip,
+		"raw/page.html": "<html>", "raw/a.svg": testwiki.SVG, "raw/a.png": testwiki.PNG, "raw/noext": testwiki.PDF,
+		"raw/lfs.pdf":  "version https://git-lfs.github.com/spec/v1\noid sha256:0\nsize 5\n",
+		"raw/over.pdf": testwiki.PDF + strings.Repeat("x", limit-len(testwiki.PDF)+1),
+		"raw/.hid.pdf": testwiki.PDF, "bin/a.pdf": testwiki.PDF,
+	}
+	for name, file := range good {
+		testwiki.Write(t, dir, name, file[0])
+	}
+	for name, body := range bad {
+		testwiki.Write(t, dir, name, body)
+	}
+	if err := os.Mkdir(filepath.Join(dir, "raw/dir.pdf"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside+"/a.pdf", filepath.Join(dir, "raw/link.pdf")); err != nil {
+		t.Skip(err)
+	}
+	w, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	for name, want := range good {
+		f, kind, err := w.OpenDocument(name, limit)
+		if err != nil || kind != want[1] {
+			t.Error(name, kind, err)
+			continue
+		}
+		if body, _ := io.ReadAll(f); string(body) != want[0] {
+			t.Errorf("%s: %q", name, body)
+		}
+		f.Close()
+	}
+	names := []string{"raw/link.pdf", "raw/dir.pdf", "raw/missing.pdf", "raw/../raw/a.pdf", ""}
+	for name := range bad {
+		names = append(names, name)
+	}
+	for _, name := range names {
+		if f, _, err := w.OpenDocument(name, limit); err != ErrNotFound || f != nil {
+			t.Error(name, err)
+		}
+	}
+	if f, _, err := w.OpenImage("raw/a.pdf"); err != ErrNotFound || f != nil {
+		t.Error("a document opened as an image", err)
 	}
 }

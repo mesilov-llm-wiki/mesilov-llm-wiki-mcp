@@ -55,3 +55,10 @@ const (
 	WebP = "RIFF\x00\x00\x00\x00WEBPVP8 webp"
 	SVG  = `<svg xmlns="http://www.w3.org/2000/svg"><script/></svg>`
 )
+
+// Document heads. A password turns an Office file into OLE, like old DOC.
+const (
+	PDF = "%PDF-1.7\n%\xe2\xe3\xcf\xd3\n\x00pdf"
+	Zip = "PK\x03\x04\x14\x00\x00zip"
+	OLE = "\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1\x00ole"
+)

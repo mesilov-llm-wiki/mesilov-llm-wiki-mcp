@@ -2,10 +2,12 @@ package files
 
 import (
 	"io"
+	"mime"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -32,6 +34,30 @@ func TestSignature(t *testing.T) {
 	} {
 		if one == other {
 			t.Error("the signature ignores the", name)
+		}
+	}
+}
+
+func TestDocumentSignature(t *testing.T) {
+	dir := testwiki.Copy(t)
+	testwiki.Write(t, dir, "raw/a.pdf", testwiki.PDF)
+	w, err := corpus.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	s := New(dir, "https://wiki.example:8444/hr/", []byte(secret))
+	if got := s.DocumentURL(w, "raw/a.pdf"); got != "" {
+		t.Error("documents are off:", got)
+	}
+	s.DocumentLimit = 1000
+	// printf 'document\0raw/a.pdf' | openssl dgst -sha256 -hmac "$secret"
+	if got := s.DocumentURL(w, "raw/a.pdf"); got != "https://wiki.example:8444/hr/files/b97c3d611acdb118cd0363344e7949bb/raw/a.pdf" {
+		t.Error(got)
+	}
+	for _, name := range []string{"raw/missing.pdf", testwiki.Article, "raw"} {
+		if got := s.DocumentURL(w, name); got != "" {
+			t.Error(name, got)
 		}
 	}
 }
@@ -173,5 +199,75 @@ func TestSwitchedRoot(t *testing.T) {
 		if i == 1 && (a != 404 || b != 200) || i != 1 && (a != 200 || b != 404) {
 			t.Error(i, a, b)
 		}
+	}
+}
+
+func TestServeDocuments(t *testing.T) {
+	dir := testwiki.Copy(t)
+	const limit = 1000
+	contract := "raw/x/Договор [2026] \"А\" (1).docx"
+	for name, body := range map[string]string{
+		"raw/a.pdf": testwiki.PDF, contract: testwiki.Zip, "raw/a.png": testwiki.PNG, "raw/html.pdf": "<html>", "raw/a.zip": testwiki.Zip,
+		"raw/a.xlsm": testwiki.Zip, "raw/old.doc": testwiki.OLE, "raw/over.pdf": testwiki.PDF + strings.Repeat("x", limit),
+	} {
+		testwiki.Write(t, dir, name, body)
+	}
+	s := New(dir, "/", []byte(secret))
+	s.DocumentLimit = limit
+	signed := func(purpose, path string) string {
+		return "/files/" + s.sign(purpose, path) + "/" + EscapePath(path)
+	}
+	for path, want := range map[string][2]string{
+		"raw/a.pdf": {"application/pdf", testwiki.PDF},
+		contract:    {"application/vnd.openxmlformats-officedocument.wordprocessingml.document", testwiki.Zip},
+	} {
+		r := get(s, "GET", signed(document, path))
+		if r.StatusCode != 200 || text(r) != want[1] || r.Header.Get("Content-Type") != want[0] {
+			t.Error(path, r.StatusCode, r.Header)
+		}
+		how, params, err := mime.ParseMediaType(r.Header.Get("Content-Disposition"))
+		if err != nil || how != "attachment" || params["filename"] != filepath.Base(path) {
+			t.Error(path, how, params, err)
+		}
+		if r.Header.Get("X-Content-Type-Options") != "nosniff" || r.Header.Get("Cache-Control") != "private, no-cache" || r.Header.Get("Last-Modified") != "" {
+			t.Error(path, r.Header)
+		}
+	}
+	if r := get(s, "GET", signed(image, "raw/a.png")); r.StatusCode != 200 || r.Header.Get("Content-Disposition") != "" || r.Header.Get("Cache-Control") != "private, max-age=300" {
+		t.Error("images changed", r)
+	}
+
+	target := signed(document, "raw/a.pdf")
+	if r := get(s, "HEAD", target); r.StatusCode != 200 || text(r) != "" || r.ContentLength != int64(len(testwiki.PDF)) {
+		t.Error("HEAD", r)
+	}
+	tag := get(s, "GET", target).Header.Get("ETag")
+	if r := get(s, "GET", target, "If-None-Match", tag); r.StatusCode != 304 || tag == "" {
+		t.Error("If-None-Match", r)
+	}
+	if r := get(s, "GET", target, "Range", "bytes=5-", "If-Range", tag); r.StatusCode != 206 || text(r) != testwiki.PDF[5:] {
+		t.Error("resumed download", r)
+	}
+	testwiki.Write(t, dir, "raw/a.pdf", testwiki.PDF+"new")
+	if r := get(s, "GET", target, "Range", "bytes=5-", "If-Range", tag); r.StatusCode != 200 || text(r) != testwiki.PDF+"new" {
+		t.Error("a replaced file must come whole", r)
+	}
+
+	want := get(s, "GET", "/")
+	refused := func(what, target string) {
+		t.Helper()
+		if r := get(s, "GET", target); r.StatusCode != 404 || text(r) != "" || !reflect.DeepEqual(r.Header, want.Header) {
+			t.Error(what, target, r.StatusCode, r.Header)
+		}
+	}
+	for _, path := range []string{"raw/over.pdf", "raw/html.pdf", "raw/a.zip", "raw/a.xlsm", "raw/old.doc", "raw/a.png", "raw/missing.pdf", testwiki.Article} {
+		refused("not a document", signed(document, path))
+	}
+	refused("image signature", signed(image, "raw/a.pdf"))
+	refused("another file", "/files/"+s.sign(document, "raw/a.pdf")+"/raw/over.pdf")
+	s.DocumentLimit = 0
+	refused("documents off", target)
+	if r := get(s, "GET", signed(image, "raw/a.png")); r.StatusCode != 200 {
+		t.Error("images stopped with documents", r.StatusCode)
 	}
 }

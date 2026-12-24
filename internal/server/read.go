@@ -75,12 +75,16 @@ func directory(w *corpus.Wiki, name string) (string, error) {
 	}
 	return b.String(), nil
 }
-func writeRefs(b *strings.Builder, refs page.References) {
+func (s *service) writeRefs(b *strings.Builder, w *corpus.Wiki, refs page.References) {
 	if len(refs.Links) > 0 {
 		b.WriteString("\n\n### Links\n")
 	}
 	for _, l := range refs.Links {
-		fmt.Fprintf(b, "- %s (%s) — %s\n", l.Target, l.Kind, strings.Join(l.Roles, ", "))
+		fmt.Fprintf(b, "- %s (%s) — %s", l.Target, l.Kind, strings.Join(l.Roles, ", "))
+		if link := s.download(w, l.Target); link != "" {
+			b.WriteString(" — " + link)
+		}
+		b.WriteString("\n")
 	}
 	if len(refs.Notes) > 0 {
 		b.WriteString("\n### Evidence\n")
@@ -93,6 +97,10 @@ func (s *service) readText(c *call, f corpus.File, p *page.Page, x window, back 
 	var b strings.Builder
 	fmt.Fprintf(&b, "## %s — %s%s\n", f.Path, p.Title, p.Warnings(c.w, c.now))
 	b.WriteString(s.urlLine(f.Path))
+	// A PDF without binary data counts as text.
+	if link := s.download(c.w, f.Path); link != "" {
+		fmt.Fprintln(&b, link)
+	}
 	if x.notice != "" {
 		fmt.Fprintln(&b, x.notice)
 	}
@@ -109,7 +117,7 @@ func (s *service) readText(c *call, f corpus.File, p *page.Page, x window, back 
 		x.text = p.LinkImages(c.w, x.text, x.first, s.ImageURL)
 	}
 	b.WriteString(x.text)
-	writeRefs(&b, p.Links(c.w, x.first, x.last))
+	s.writeRefs(&b, c.w, p.Links(c.w, x.first, x.last))
 	if back {
 		refs, e := page.Backlinks(c.w, f.Path)
 		if e != nil {
@@ -159,10 +167,17 @@ func (s *service) read(c *call, in object) *mcp.CallToolResult {
 			// The slash separates browsing from reading a page in analytics.
 			served = append(served, strings.TrimPrefix(f.Path, ".")+"/")
 		case corpus.Binary:
-			body = fmt.Sprintf("%s (%s, %d bytes). Binary content is not served.", name, f.MIME, f.Size)
+			link, note := s.download(c.w, f.Path), "Binary content is not served."
+			if link != "" {
+				note = "You cannot see its content, but the user can download the file."
+			}
+			body = fmt.Sprintf("%s (%s, %d bytes). %s", name, f.MIME, f.Size, note)
 			served = append(served, f.Path)
 			if line := s.urlLine(name); line != "" {
 				body += "\n" + line
+			}
+			if link != "" {
+				body = strings.TrimSuffix(body, "\n") + "\n" + link + "\n"
 			}
 		case corpus.Text:
 			p := page.Parse(name, f.Text)

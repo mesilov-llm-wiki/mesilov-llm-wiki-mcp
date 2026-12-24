@@ -369,3 +369,49 @@ func TestAnalyticsPath(t *testing.T) {
 		t.Errorf("%q", data)
 	}
 }
+
+func TestDocuments(t *testing.T) {
+	dir := testwiki.Copy(t)
+	files := map[string]string{"WIKI_ROOT": dir, "WIKI_FILES_URL": "https://wiki.example:8444/hr", "WIKI_FILES_SECRET_FILE": "secret"}
+	parse := func(change map[string]string, args ...string) (Config, error) {
+		return Parse(args, func(k string) string {
+			if v, ok := change[k]; ok {
+				return v
+			}
+			return files[k]
+		})
+	}
+	for _, tc := range []struct {
+		change map[string]string
+		args   []string
+		on     bool
+		mb     int64
+	}{
+		{nil, nil, false, 100},
+		{map[string]string{"WIKI_SERVE_DOCUMENTS": "true", "WIKI_DOCUMENTS_MAX_MB": ""}, nil, true, 100},
+		{map[string]string{"WIKI_SERVE_DOCUMENTS": "1", "WIKI_DOCUMENTS_MAX_MB": "20"}, nil, true, 20},
+		{map[string]string{"WIKI_SERVE_DOCUMENTS": "true", "WIKI_DOCUMENTS_MAX_MB": "20"}, []string{"--serve-documents=false", "--documents-max-mb", "10000"}, false, 10000},
+		{map[string]string{"WIKI_DOCUMENTS_MAX_MB": "1"}, nil, false, 1},
+		{map[string]string{"WIKI_FILES_URL": "", "WIKI_FILES_SECRET_FILE": "", "WIKI_DOCUMENTS_MAX_MB": "5"}, nil, false, 5},
+	} {
+		cfg, err := parse(tc.change, tc.args...)
+		if err != nil || cfg.ServeDocuments != tc.on || cfg.DocumentLimit != tc.mb<<20 {
+			t.Errorf("%v: %v %d %v", tc, cfg.ServeDocuments, cfg.DocumentLimit, err)
+		}
+	}
+	for _, value := range []string{"0", "-5", "+5", "1.5", "20MB", "10001", "99999999999999999999", " "} {
+		if _, err := parse(map[string]string{"WIKI_DOCUMENTS_MAX_MB": value}); err == nil || !strings.Contains(err.Error(), "--documents-max-mb or WIKI_DOCUMENTS_MAX_MB") {
+			t.Errorf("%q: %v", value, err)
+		}
+	}
+	off := map[string]string{"WIKI_FILES_URL": "", "WIKI_FILES_SECRET_FILE": "", "WIKI_SERVE_DOCUMENTS": "true", "WIKI_RAW_URL": "https://raw.example"}
+	if _, err := parse(off); err == nil || !strings.Contains(err.Error(), "WIKI_SERVE_DOCUMENTS") || !strings.Contains(err.Error(), "WIKI_FILES_URL") {
+		t.Error("documents without the file port:", err)
+	}
+	if _, err := parse(map[string]string{"WIKI_SERVE_DOCUMENTS": "yes"}); err == nil || !strings.Contains(err.Error(), "WIKI_SERVE_DOCUMENTS") {
+		t.Error(err)
+	}
+	if _, err := parse(map[string]string{"WIKI_DOCUMENTS_MAX_MB": "0"}, "--healthcheck"); err != nil {
+		t.Error("the probe checks document settings:", err)
+	}
+}

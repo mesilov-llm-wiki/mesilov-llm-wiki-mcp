@@ -49,6 +49,10 @@ func run() error {
 		}
 		fileServer = files.New(cfg.Root, cfg.FilesURL, secret)
 		opts.ImageURL = fileServer.ImageURL
+		if cfg.ServeDocuments {
+			fileServer.DocumentLimit = cfg.DocumentLimit
+			opts.DocumentURL = fileServer.DocumentURL
+		}
 	}
 	gaps, err := cfg.OpenGaps()
 	if err != nil {
