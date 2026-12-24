@@ -29,7 +29,7 @@ services:
       - wiki:/git
 
   mcp:
-    image: ${MCP_IMAGE:-ghcr.io/mesilov-llm-wiki/mcp}:${MCP_VERSION:-0.3.0}
+    image: ${MCP_IMAGE:-ghcr.io/mesilov-llm-wiki/mcp}:${MCP_VERSION:-0.4.0}
     # По этому имени вики находит прокси. Имя контейнера уникально на хосте,
     # поэтому две вики не могут отвечать по одному пути.
     container_name: wiki-${WIKI_SLUG:?set WIKI_SLUG in .env}

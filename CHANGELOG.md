@@ -7,6 +7,8 @@
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-24
+
 ### Added
 
 - Картинки статьи в ответе модели. С настройкой `--raw-url`/`WIKI_RAW_URL`
@@ -25,10 +27,10 @@
 - Скачивание документов. С `--serve-documents`/`WIKI_SERVE_DOCUMENTS` сервер
   отдаёт PDF, DOCX, XLSX, PPTX и DOTX на том же порту, что и картинки,
   по подписанным ссылкам без срока действия, а `wiki_read` даёт модели
-  готовую ссылку для ответа. Предел — 100 МБ,
-  меняется через `--documents-max-mb`/`WIKI_DOCUMENTS_MAX_MB`. Ссылку может
-  открыть каждый, у кого она есть и кому доступен порт. Включение
-  в комплекте — в `docs/deploy.md`.
+  готовую ссылку для ответа. Предел — 100 МБ, меняется через
+  `--documents-max-mb`/`WIKI_DOCUMENTS_MAX_MB`. Ссылку может открыть
+  каждый, у кого она есть и кому доступен порт. Включение в комплекте —
+  в `docs/deploy.md`.
 
 ### Fixed
 
@@ -176,7 +178,8 @@
   ошибку до восстановления OKF.
 - Встроенной аутентификации нет: доступ ограничивайте сетью или прокси.
 
-[Unreleased]: https://github.com/mesilov-llm-wiki/mesilov-llm-wiki-mcp/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/mesilov-llm-wiki/mesilov-llm-wiki-mcp/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/mesilov-llm-wiki/mesilov-llm-wiki-mcp/releases/tag/v0.4.0
 [0.3.0]: https://github.com/mesilov-llm-wiki/mesilov-llm-wiki-mcp/releases/tag/v0.3.0
 [0.2.0]: https://github.com/mesilov-llm-wiki/mesilov-llm-wiki-mcp/releases/tag/v0.2.0
 [0.1.1]: https://github.com/mesilov-llm-wiki/mesilov-llm-wiki-mcp/releases/tag/v0.1.1
