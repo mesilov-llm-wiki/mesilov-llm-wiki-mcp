@@ -9,7 +9,8 @@
 блок `okf-scan` в ответе — в [отчёте о блоке](okf-block-0.3.0.md),
 противоречие источников в `report_gap` — в [отчёте о противоречии](gap-conflict-0.3.0.md),
 парная приёмка общей политики чтения — в [отчёте о политике](shared-policy-0.3.0.md),
-адреса картинок с подписью — в [отчёте о картинках](signed-images-0.4.0.md).
+адреса картинок с подписью — в [отчёте о картинках](signed-images-0.4.0.md),
+ссылки на документы — в [отчёте о документах](signed-documents-0.4.0.md).
 
 - [60 вопросов для регрессионной проверки поиска](https://github.com/mesilov-llm-wiki/llm-wiki-tests/blob/1fe4bebb04a006ca1d65ee4bc26bbee9a011dae8/golden/search/hexlet-smm-bible.yaml)
 - [Снимок Hexlet и версия сканера](https://github.com/mesilov-llm-wiki/llm-wiki-tests/blob/1fe4bebb04a006ca1d65ee4bc26bbee9a011dae8/fixtures/hexlet-smm-bible.yaml)
