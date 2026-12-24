@@ -50,12 +50,16 @@ Milestone — это объём будущего релиза. Название 
 Список: `gh api repos/{owner}/{repo}/milestones -q '.[].title'`.
 
 Релиз ведут по issue из шаблона `.github/ISSUE_TEMPLATE/release.md`
-в том же milestone. Его выпускают, когда остальные issue milestone закрыты.
+в том же milestone. Его выпускают, когда остальные issue milestone закрыты,
+а кандидат `vX.Y.Z-rc.N` проверен на стенде
+[llm-wiki-demo-team](https://github.com/mesilov-llm-wiki/llm-wiki-demo-team):
+новые возможности работают, прежние не сломаны. Порядок —
+в `docs/development.md`, «Кандидат на стенде».
 PR выпуска ссылается на свою issue через `Refs #<N>`, а не `Closes #<N>`:
 её закрывают после публикации и проверки. Тег `vX.Y.Z` на `main`
 запускает `.github/workflows/release.yml`: бинарники и образ
-`ghcr.io/mesilov-llm-wiki/mcp`. Тег ставь только по прямой команде
-пользователя. После релиза закрой milestone.
+`ghcr.io/mesilov-llm-wiki/mcp`. Любой тег, в том числе
+кандидата, ставь только по прямой команде пользователя. После релиза закрой milestone.
 
 ## 3. Изменения кода — через OpenSpec с трассировкой на issue
 
