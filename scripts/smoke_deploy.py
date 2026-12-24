@@ -8,6 +8,7 @@ token file to UID 65533, as an operator would. Publishes the proxy on 127.0.0.1 
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import socket
 import subprocess
@@ -16,12 +17,16 @@ import tempfile
 import threading
 import time
 import uuid
+from urllib.error import HTTPError
+from urllib.parse import quote
 from urllib.request import Request, urlopen
 
 ROOT = Path(__file__).resolve().parents[1]
 WIKI = ROOT / "deploy/wiki"
 PROXY = ROOT / "deploy/proxy"
 ARTICLE = "knowledge/analytics/results-review.md"
+IMAGE = "raw/Рост (1).png"
+FILES_ORIGIN = "https://wiki.example.internal:8444"
 SYNC_UID = 65533
 TOKEN = "smoke-" + uuid.uuid4().hex
 AUTH = {"Authorization": "Bearer " + TOKEN}
@@ -38,8 +43,10 @@ def proxy_kit(work):
     """The proxy project on its own network and port, next to any real installation."""
     name = "smoke-proxy-" + uuid.uuid4().hex[:8]
     port = free_port()
-    env = dict(os.environ, PROXY_PROJECT=name, PROXY_NETWORK=name, PROXY_TOKEN=TOKEN, PROXY_PORT=port)
-    for key in ("COMPOSE_FILE", "COMPOSE_PROJECT_NAME", "PROXY_PUBLISH", "PROXY_TLS", "PROXY_SERVER_NAME"):
+    env = dict(os.environ, PROXY_PROJECT=name, PROXY_NETWORK=name, PROXY_TOKEN=TOKEN, PROXY_PORT=port,
+               PROXY_FILES_PORT=free_port())
+    for key in ("COMPOSE_FILE", "COMPOSE_PROJECT_NAME", "PROXY_PUBLISH", "PROXY_FILES_PUBLISH", "PROXY_TLS",
+                "PROXY_SERVER_NAME"):
         env.pop(key, None)
     compose = ["docker", "compose", "--project-directory", str(PROXY), "--env-file", os.devnull,
                "-f", str(PROXY / "compose.yml")]
@@ -71,6 +78,34 @@ def text(response):
     return "\n".join(block.get("text", "") for block in result["content"])
 
 
+def add_image(clone, data=b"smoke"):
+    """Put an image into the wiki and show it in the article."""
+    image = clone / IMAGE
+    image.write_bytes(b"\x89PNG\r\n\x1a\n" + data)
+    with open(clone / ARTICLE, "a") as page:
+        page.write("\n![Рост](<../../" + IMAGE + ">)\n")
+    return image.read_bytes()
+
+
+def image_path(base, origin):
+    """Path of the image on the file port, as wiki_read gives it."""
+    page = text(call(base, "wiki_read", {"path": ARTICLE}))
+    slug = base.rsplit("/", 1)[1]
+    found = re.search(rf"!\[Рост\]\({re.escape(origin)}(/{slug}/files/[0-9a-f]{{32}}/{re.escape(quote(IMAGE))})\)", page)
+    assert found, page[-500:]
+    return found[1]
+
+
+def fetch(url, headers=None, context=None, method="GET"):
+    """Status, content type and body, whatever the status is."""
+    request = Request(url, headers=headers or {}, method=method)
+    try:
+        with urlopen(request, timeout=10, context=context) as response:
+            return response.status, response.headers.get("Content-Type"), response.read()
+    except HTTPError as err:
+        return err.code, err.headers.get("Content-Type"), err.read()
+
+
 def healthz(base):
     try:
         with urlopen(Request(base + "/healthz", headers=AUTH), timeout=2) as response:
@@ -92,9 +127,10 @@ def check_config():
     """What Compose makes of the smallest .env an operator can write."""
     env = {k: v for k, v in os.environ.items() if not k.startswith(("WIKI_", "MCP_", "COMPOSE_", "PROXY_"))}
 
-    def config(**settings):
+    def config(*files, **settings):
+        chosen = [arg for name in ("compose.yml", *files) for arg in ("-f", str(WIKI / name))]
         return json.loads(run("docker", "compose", "--project-directory", str(WIKI), "--env-file", os.devnull,
-                              "-f", str(WIKI / "compose.yml"), "config", "--format", "json", env=dict(env, **settings)))
+                              *chosen, "config", "--format", "json", env=dict(env, **settings)))
 
     got = config(WIKI_REPO="https://git.example.invalid/wiki.git", WIKI_SLUG="hr")
     mcp = got["services"]["mcp"]
@@ -102,6 +138,23 @@ def check_config():
     assert mcp["container_name"] == "wiki-hr", mcp
     assert mcp["environment"]["WIKI_NAME"] == "hr", mcp["environment"]
     assert mcp["environment"]["WIKI_BASE_URL"] == "", mcp["environment"]
+    assert mcp["environment"]["WIKI_RAW_URL"] == "", mcp["environment"]
+    assert "WIKI_FILES_URL" not in mcp["environment"] and not mcp.get("secrets"), mcp
+
+    wiki = {"WIKI_REPO": "https://git.example.invalid/wiki.git", "WIKI_SLUG": "hr"}
+    got = config(**wiki, WIKI_GIT_RAW_URL="https://raw.example.invalid/team/wiki", WIKI_REF="main", WIKI_SUBDIR="/docs")
+    raw = got["services"]["mcp"]["environment"]["WIKI_RAW_URL"]
+    assert raw == "https://raw.example.invalid/team/wiki/main/docs/", raw
+    got = config("compose.files.yml", **wiki, WIKI_FILES_ORIGIN=FILES_ORIGIN)
+    mcp = got["services"]["mcp"]
+    assert mcp["environment"]["WIKI_FILES_URL"] == FILES_ORIGIN + "/hr", mcp["environment"]
+    assert not mcp.get("ports") and not got["services"]["git-sync"].get("secrets"), got["services"]
+    try:
+        config("compose.files.yml", **wiki)
+    except RuntimeError as err:
+        assert "WIKI_FILES_ORIGIN" in str(err), err
+    else:
+        raise AssertionError("images are turned on without WIKI_FILES_ORIGIN")
     try:
         config(WIKI_REPO="https://git.example.invalid/wiki.git")
     except RuntimeError as err:
@@ -182,6 +235,44 @@ def check_analytics(compose, env, base):
     assert run("docker", "inspect", "-f", "{{.State.StartedAt}}", cid) == before
 
 
+def check_files(compose, env, base, proxy, proxy_env, work, image):
+    """Turn on images and change the secret as docs/deploy.md says."""
+    files = "http://127.0.0.1:" + proxy_env["PROXY_FILES_PORT"]
+    try:
+        fetch(files)
+    except OSError:
+        pass
+    else:
+        raise AssertionError("the file port is open without compose.files.yml")
+    assert "/files/" not in text(call(base, "wiki_read", {"path": ARTICLE}))
+
+    # The kit reads ./secrets/files-secret; the smoke keeps it out of the tree.
+    secret = work / "files-secret"
+    (work / "files.yml").write_text(f"secrets:\n  files-secret:\n    file: {secret}\n")
+    sudo = "" if os.geteuid() == 0 else "sudo -n "
+
+    def new_secret():
+        run("bash", "-o", "pipefail", "-c", "openssl rand -hex 32 | "
+            f"{sudo}install -o {SYNC_UID} -g {SYNC_UID} -m 0400 /dev/stdin {secret}")
+
+    new_secret()
+    run(*proxy, "-f", str(PROXY / "compose.files.yml"), "up", "-d", "--wait", env=proxy_env)
+    compose = [*compose, "-f", str(WIKI / "compose.files.yml"), "-f", str(work / "files.yml")]
+    env = dict(env, WIKI_FILES_ORIGIN=FILES_ORIGIN)
+    run(*compose, "up", "-d", "--wait", env=env)
+    old = image_path(base, FILES_ORIGIN)
+    assert fetch(files + old) == (200, "image/png", image)
+
+    new_secret()
+    run(*compose, "up", "-d", "--force-recreate", "--wait", "mcp", env=env)
+    assert fetch(files + old)[0] == 404
+    new = image_path(base, FILES_ORIGIN)
+    assert new != old and fetch(files + new) == (200, "image/png", image)
+
+    logs = run(*compose, "logs", "--no-color", "mcp", env=env)
+    assert not [p for p in (old, new) if p.split("/")[3] in logs], logs
+
+
 def give_to_sync_user(path):
     path.chmod(0o400)
     if os.geteuid() == 0:
@@ -195,6 +286,7 @@ def prepare(work, image):
     bare, clone = work / "repo.git", work / "clone"
     run("git", "init", "-q", "--bare", "-b", "main", str(bare))
     shutil.copytree(ROOT / "testdata/wiki", clone)
+    picture = add_image(clone)
     git(clone, "init", "-q", "-b", "main")
     git(clone, "add", "-A")
     git(clone, "commit", "-q", "-m", "wiki")
@@ -228,7 +320,7 @@ secrets:
   git-token:
     file: {token}
 """)
-    return bare, clone
+    return bare, clone, picture
 
 
 def free_port():
@@ -238,7 +330,7 @@ def free_port():
 
 
 def check(image, work):
-    bare, clone = prepare(work, image)
+    bare, clone, picture = prepare(work, image)
     name, tag = image.rsplit(":", 1)
     proxy, proxy_env, port = proxy_kit(work)
     slug = "smoke-" + uuid.uuid4().hex[:8]
@@ -351,6 +443,7 @@ def check(image, work):
         assert volumes == [env["COMPOSE_PROJECT_NAME"] + "_wiki"], volumes
         check_gaps(compose, env, base)
         check_analytics(compose, env, base)
+        check_files(compose, env, base, proxy, proxy_env, work, picture)
     except BaseException:
         print(run(*compose, "logs", "--no-color", "--tail", "80", env=env), file=sys.stderr)
         raise
@@ -364,4 +457,4 @@ def check(image, work):
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
         check(sys.argv[1], Path(tmp))
-    print("Deploy kit, git-sync delivery, health states, closed port, gap log, analytics log, token secret, proxy and Host check OK")
+    print("Deploy kit, git-sync delivery, health states, closed port, gap log, analytics log, signed images, token secret, proxy and Host check OK")
