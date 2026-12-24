@@ -130,5 +130,19 @@ go build ./cmd/llm-wiki-mcp
 python3 scripts/check_image_answers.py --run sonnet --model claude-sonnet-5-5 --wiki ../hexlet-smm-bible-llm-wiki-example
 ```
 
+С `--set documents` скрипт проверяет ссылки на документы: временная копия вики
+получает статью с файлом «Договор подряда.docx», скачанный по ссылке файл
+сравнивается с файлом вики, а на просьбу дать файл ссылка обязательна.
+`--only` оставляет часть вопросов. Для проверки имён с кириллицей:
+
+```sh
+python3 scripts/check_image_answers.py --run glm --model glm-5.3-flash --provider zai \
+  --set documents --only contract clause --attempts 10 --wiki ../hexlet-smm-bible-llm-wiki-example
+```
+
+Повторяйте её, если меняется вид адреса, текст памятки о файлах или строка
+`Download:`. Выдумала ли модель пункт договора, скрипт не видит: ответы
+`clause` прочитайте сами.
+
 Одна модель — 15 запросов. Записи сессий и `result.json` остаются
 в `runs/images/<run>/`. Код выхода 1 — есть неверный адрес или сбой сессии.
