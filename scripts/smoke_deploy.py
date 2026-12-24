@@ -302,7 +302,8 @@ def check_files(compose, env, base, proxy, proxy_env, work, image, document):
     assert fetch(files + old) == (200, "image/png", image)
     # The document is larger than 1 MB. The limit does not concern images.
     run(*compose, "up", "-d", "--wait", env=dict(env, WIKI_DOCUMENTS_MAX_MB="1"))
-    assert "Download:" not in text(call(base, "wiki_read", {"path": ARTICLE}))
+    page = text(call(base, "wiki_read", {"path": ARTICLE}))
+    assert "Download: [report.xlsx]" in page and quote(DOCUMENT) not in page, page[-900:]
     assert fetch(files + old_document)[0] == 404
     # Turning documents off closes the links already given, images stay.
     run(*compose, "up", "-d", "--wait", env=dict(env, WIKI_SERVE_DOCUMENTS="false"))
