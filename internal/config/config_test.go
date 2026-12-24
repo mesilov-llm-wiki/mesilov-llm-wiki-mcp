@@ -73,6 +73,34 @@ func TestBaseURL(t *testing.T) {
 	}
 }
 
+func TestRawURL(t *testing.T) {
+	dir := testwiki.Copy(t)
+	value := ""
+	get := func(k string) string { return map[string]string{"WIKI_ROOT": dir, "WIKI_RAW_URL": value}[k] }
+	for in, want := range map[string]string{
+		"":                               "",
+		"https://raw.example/t/w/main":   "https://raw.example/t/w/main/",
+		"https://raw.example/t/w/main//": "https://raw.example/t/w/main/",
+	} {
+		value = in
+		for _, transport := range []string{"http", "stdio"} {
+			if cfg, err := Parse([]string{"--transport", transport}, get); err != nil || cfg.RawURL != want {
+				t.Errorf("%q: %q, %v", in, cfg.RawURL, err)
+			}
+		}
+	}
+	for _, in := range []string{"http://raw.example/wiki", "raw.example/wiki", "file:///wiki", "https://host/wiki?ref=main", "https://host/wiki#main", "https://user:secret@host/wiki"} {
+		value = in
+		_, err := Parse(nil, get)
+		if err == nil || !strings.Contains(err.Error(), "--raw-url") || !strings.Contains(err.Error(), "WIKI_RAW_URL") || strings.Contains(err.Error(), "secret") {
+			t.Errorf("%q: %v", in, err)
+		}
+	}
+	if cfg, err := Parse([]string{"--raw-url", "https://b.example"}, get); err != nil || cfg.RawURL != "https://b.example/" {
+		t.Error(cfg.RawURL, err)
+	}
+}
+
 func TestParseHealthCheck(t *testing.T) {
 	env := map[string]string{"WIKI_REPORT_GAPS": "bad"}
 	get := func(k string) string { return env[k] }

@@ -9,6 +9,7 @@ import (
 
 	"github.com/mesilov-llm-wiki/mesilov-llm-wiki-mcp/internal/config"
 	"github.com/mesilov-llm-wiki/mesilov-llm-wiki-mcp/internal/corpus"
+	"github.com/mesilov-llm-wiki/mesilov-llm-wiki-mcp/internal/files"
 	"github.com/mesilov-llm-wiki/mesilov-llm-wiki-mcp/internal/search"
 	"github.com/mesilov-llm-wiki/mesilov-llm-wiki-mcp/internal/server"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -36,6 +37,9 @@ func run() error {
 	index := &search.Index{}
 	defer index.Close()
 	opts := server.Options{Root: cfg.Root, Name: cfg.Name, Description: cfg.Description, BaseURL: cfg.BaseURL, Logs: os.Stderr, Searcher: index}
+	if cfg.RawURL != "" {
+		opts.ImageURL = func(path string) string { return cfg.RawURL + files.EscapePath(path) }
+	}
 	gaps, err := cfg.OpenGaps()
 	if err != nil {
 		return fmt.Errorf("cannot open gap log: %w", err)

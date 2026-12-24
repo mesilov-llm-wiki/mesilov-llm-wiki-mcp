@@ -96,7 +96,6 @@ func (s *service) readText(c *call, f corpus.File, p *page.Page, x window, back 
 	if x.notice != "" {
 		fmt.Fprintln(&b, x.notice)
 	}
-	b.WriteString(x.text)
 	if x.partial {
 		// Exclude links beyond the visible prefix of an oversized line.
 		copyPage := *p
@@ -104,6 +103,12 @@ func (s *service) readText(c *call, f corpus.File, p *page.Page, x window, back 
 		copyPage.Lines[x.last-1] = x.text
 		p = &copyPage
 	}
+	// The window is cut from the source text first, so image addresses change
+	// neither the limit nor the offset to continue from.
+	if s.ImageURL != nil {
+		x.text = p.LinkImages(c.w, x.text, x.first, s.ImageURL)
+	}
+	b.WriteString(x.text)
 	writeRefs(&b, p.Links(c.w, x.first, x.last))
 	if back {
 		refs, e := page.Backlinks(c.w, f.Path)

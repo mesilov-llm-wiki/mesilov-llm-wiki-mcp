@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"net/url"
 	"regexp"
 	"strings"
 	"sync"
@@ -17,6 +16,7 @@ import (
 
 	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/mesilov-llm-wiki/mesilov-llm-wiki-mcp/internal/corpus"
+	"github.com/mesilov-llm-wiki/mesilov-llm-wiki-mcp/internal/files"
 	"github.com/mesilov-llm-wiki/mesilov-llm-wiki-mcp/internal/search"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -32,6 +32,9 @@ var instructions string
 
 //go:embed links.md
 var linkInstructions string
+
+//go:embed images.md
+var imageInstructions string
 
 //go:embed gaps.md
 var gapInstructions string
@@ -50,7 +53,10 @@ type Options struct {
 	Root, Name, Description string
 	// BaseURL is the web address of the wiki root with a trailing slash.
 	// Empty means that responses carry no page URLs.
-	BaseURL    string
+	BaseURL string
+	// ImageURL returns the address of a wiki image that opens in a browser
+	// without signing in. nil leaves pages and instructions unchanged.
+	ImageURL   func(path string) string
 	Logs, Gaps io.Writer
 	// Analytics receives one record per search or read, nil disables it.
 	Analytics io.Writer
@@ -89,6 +95,9 @@ func New(o Options) *mcp.Server {
 	s := &service{Options: o, manual: title + "\n\n" + readingPolicy + "\n" + instructions, log: slog.New(slog.NewJSONHandler(o.Logs, nil))}
 	if o.BaseURL != "" {
 		s.manual += "\n" + linkInstructions
+	}
+	if o.ImageURL != nil {
+		s.manual += "\n" + imageInstructions
 	}
 	if o.Gaps != nil {
 		s.manual += "\n" + gapInstructions
@@ -130,11 +139,7 @@ func (s *service) urlLine(path string) string {
 	if s.BaseURL == "" {
 		return ""
 	}
-	parts := strings.Split(path, "/")
-	for i, part := range parts {
-		parts[i] = url.PathEscape(part)
-	}
-	return "URL: " + s.BaseURL + strings.Join(parts, "/") + "\n"
+	return "URL: " + s.BaseURL + files.EscapePath(path) + "\n"
 }
 func text(s string) *mcp.CallToolResult {
 	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: s}}}

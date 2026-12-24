@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/mesilov-llm-wiki/mesilov-llm-wiki-mcp/internal/corpus"
@@ -17,7 +18,10 @@ import (
 
 type Config struct {
 	Root, Name, Description, BaseURL, Transport, Addr, GapLog string
-	ReportGaps, AllowAnyHost, HealthCheck, Version            bool
+	// RawURL is the public address of the wiki files. Like BaseURL, it ends
+	// with a slash or is empty.
+	RawURL                                         string
+	ReportGaps, AllowAnyHost, HealthCheck, Version bool
 	// Analytics is off, pages or queries.
 	Analytics, AnalyticsLog string
 }
@@ -30,6 +34,7 @@ func Parse(args []string, env func(string) string) (Config, error) {
 	flags.StringVar(&c.Name, "name", env("WIKI_NAME"), "wiki name")
 	flags.StringVar(&c.Description, "description", env("WIKI_DESCRIPTION"), "wiki description")
 	flags.StringVar(&c.BaseURL, "base-url", env("WIKI_BASE_URL"), "web address of the wiki root, including the branch")
+	flags.StringVar(&c.RawURL, "raw-url", env("WIKI_RAW_URL"), "public address of the raw wiki files, including the branch")
 	flags.StringVar(&c.Transport, "transport", env("WIKI_TRANSPORT"), "http or stdio")
 	flags.StringVar(&c.Addr, "addr", env("WIKI_ADDR"), "HTTP address")
 	flags.StringVar(&c.GapLog, "gap-log", env("WIKI_GAP_LOG"), "external log file")
@@ -93,11 +98,14 @@ func Parse(args []string, env func(string) string) (Config, error) {
 	if c.Transport != "http" && c.Transport != "stdio" {
 		return c, errors.New("--transport must be http or stdio")
 	}
-	base, err := baseURL(c.BaseURL)
-	if err != nil {
+	var err error
+	if c.BaseURL, err = webAddress(c.BaseURL, "--base-url or WIKI_BASE_URL", "http", "https"); err != nil {
 		return c, err
 	}
-	c.BaseURL = base
+	// A chat page on HTTPS does not show an image from plain HTTP.
+	if c.RawURL, err = webAddress(c.RawURL, "--raw-url or WIKI_RAW_URL", "https"); err != nil {
+		return c, err
+	}
 	if c.ReportGaps && c.GapLog == "" {
 		return c, errors.New("--gap-log or WIKI_GAP_LOG required for gap reporting")
 	}
@@ -119,16 +127,16 @@ func Parse(args []string, env func(string) string) (Config, error) {
 	return c, w.Close()
 }
 
-// baseURL returns the address with one trailing slash, ready to append an
+// webAddress returns the address with one trailing slash, ready to append an
 // encoded path. The error never repeats the value: it may hold a token.
-func baseURL(value string) (string, error) {
+func webAddress(value, setting string, schemes ...string) (string, error) {
 	if value == "" {
 		return "", nil
 	}
 	u, err := url.Parse(value)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" ||
+	if err != nil || !slices.Contains(schemes, u.Scheme) || u.Hostname() == "" ||
 		u.User != nil || u.RawQuery != "" || u.ForceQuery || strings.Contains(value, "#") {
-		return "", errors.New("--base-url or WIKI_BASE_URL must be an http(s) URL without credentials, query or fragment")
+		return "", fmt.Errorf("%s must be an %s URL without credentials, query or fragment", setting, strings.Join(schemes, " or "))
 	}
 	// Parentheses are valid in a URL but end a Markdown link early.
 	escaped := strings.NewReplacer("(", "%28", ")", "%29").Replace(u.String())

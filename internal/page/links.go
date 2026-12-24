@@ -68,6 +68,26 @@ func Prose(lines []string, visit func(int, string)) {
 	}
 }
 
+// definitions maps lower-cased labels to their targets.
+func definitions(body []string) map[string]string {
+	refs := map[string]string{}
+	Prose(body, func(_ int, s string) {
+		if def := definition.FindStringSubmatch(s); def != nil {
+			refs[strings.ToLower(def[1])] = def[2]
+		}
+	})
+	return refs
+}
+
+// escaped reports whether an odd number of backslashes precedes position at.
+func escaped(s string, at int) bool {
+	slashes := 0
+	for j := at - 1; j >= 0 && s[j] == '\\'; j-- {
+		slashes++
+	}
+	return slashes%2 == 1
+}
+
 func (p *Page) Links(w *corpus.Wiki, first, last int) References {
 	return p.references(w, first, last, "")
 }
@@ -132,13 +152,8 @@ func (p *Page) references(w *corpus.Wiki, first, last int, filter string) Refere
 			link(raw, role, true)
 		}
 	}
-	refs := map[string]string{}
 	body := p.Lines[p.Header.Lines:]
-	Prose(body, func(_ int, s string) {
-		if def := definition.FindStringSubmatch(s); def != nil {
-			refs[strings.ToLower(def[1])] = def[2]
-		}
-	})
+	refs := definitions(body)
 	Prose(body, func(i int, s string) {
 		line := i + p.Header.Lines + 1
 		if line < first || line > last || definition.MatchString(s) {
@@ -146,11 +161,7 @@ func (p *Page) references(w *corpus.Wiki, first, last int, filter string) Refere
 		}
 		s = inline.ReplaceAllString(s, "")
 		for _, pos := range marker.FindAllStringSubmatchIndex(s, -1) {
-			slashes := 0
-			for j := pos[0] - 1; j >= 0 && s[j] == '\\'; j-- {
-				slashes++
-			}
-			if slashes%2 == 1 {
+			if escaped(s, pos[0]) {
 				continue
 			}
 			group := func(n int) string {
