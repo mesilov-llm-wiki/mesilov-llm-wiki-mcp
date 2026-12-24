@@ -26,6 +26,7 @@ WIKI = ROOT / "deploy/wiki"
 PROXY = ROOT / "deploy/proxy"
 ARTICLE = "knowledge/analytics/results-review.md"
 IMAGE = "raw/Рост (1).png"
+DOCUMENT = "raw/Договор [1].docx"
 FILES_ORIGIN = "https://wiki.example.internal:8444"
 SYNC_UID = 65533
 TOKEN = "smoke-" + uuid.uuid4().hex
@@ -87,6 +88,30 @@ def add_image(clone, data=b"smoke"):
     return image.read_bytes()
 
 
+def add_document(clone, size):
+    """Put a document into the wiki and link to it from the article."""
+    document = clone / DOCUMENT
+    document.write_bytes(b"PK\x03\x04" + os.urandom(size))
+    with open(clone / ARTICLE, "a") as page:
+        page.write("\n[Договор](<../../" + DOCUMENT + ">)\n")
+    return document.read_bytes()
+
+
+def document_path(base, origin):
+    """Path of the document on the file port, as wiki_read gives it."""
+    page = text(call(base, "wiki_read", {"path": ARTICLE}))
+    slug, name = base.rsplit("/", 1)[1], re.escape(r"Договор \[1\].docx")
+    found = re.search(rf"Download: \[{name}\]\({re.escape(origin)}(/{slug}/files/[0-9a-f]{{32}}/{re.escape(quote(DOCUMENT))})\)", page)
+    assert found, page[-900:]
+    return found[1]
+
+
+def download(url, headers=None, context=None):
+    """Status, the name the browser saves the file under, and body."""
+    with urlopen(Request(url, headers=headers or {}), timeout=30, context=context) as response:
+        return response.status, response.headers.get_filename(), response.read()
+
+
 def image_path(base, origin):
     """Path of the image on the file port, as wiki_read gives it."""
     page = text(call(base, "wiki_read", {"path": ARTICLE}))
@@ -145,8 +170,11 @@ def check_config():
     got = config(**wiki, WIKI_GIT_RAW_URL="https://raw.example.invalid/team/wiki", WIKI_REF="main", WIKI_SUBDIR="/docs")
     raw = got["services"]["mcp"]["environment"]["WIKI_RAW_URL"]
     assert raw == "https://raw.example.invalid/team/wiki/main/docs/", raw
+    got = config(**wiki, WIKI_SERVE_DOCUMENTS="true")
+    assert "WIKI_SERVE_DOCUMENTS" not in got["services"]["mcp"]["environment"], got["services"]["mcp"]
     got = config("compose.files.yml", **wiki, WIKI_FILES_ORIGIN=FILES_ORIGIN)
     mcp = got["services"]["mcp"]
+    assert mcp["environment"]["WIKI_SERVE_DOCUMENTS"] == "false", mcp["environment"]
     assert mcp["environment"]["WIKI_FILES_URL"] == FILES_ORIGIN + "/hr", mcp["environment"]
     assert not mcp.get("ports") and not got["services"]["git-sync"].get("secrets"), got["services"]
     try:
@@ -235,8 +263,8 @@ def check_analytics(compose, env, base):
     assert run("docker", "inspect", "-f", "{{.State.StartedAt}}", cid) == before
 
 
-def check_files(compose, env, base, proxy, proxy_env, work, image):
-    """Turn on images and change the secret as docs/deploy.md says."""
+def check_files(compose, env, base, proxy, proxy_env, work, image, document):
+    """Turn on images, then documents, and change the secret as docs/deploy.md says."""
     files = "http://127.0.0.1:" + proxy_env["PROXY_FILES_PORT"]
     try:
         fetch(files)
@@ -265,15 +293,31 @@ def check_files(compose, env, base, proxy, proxy_env, work, image):
     run(*compose, "up", "-d", "--wait", env=env)
     old = image_path(base, FILES_ORIGIN)
     assert fetch(files + old) == (200, "image/png", image)
+    assert "Download:" not in text(call(base, "wiki_read", {"path": ARTICLE}))
+
+    env["WIKI_SERVE_DOCUMENTS"] = "true"
+    run(*compose, "up", "-d", "--wait", env=env)
+    old_document = document_path(base, FILES_ORIGIN)
+    assert download(files + old_document) == (200, Path(DOCUMENT).name, document)
+    assert fetch(files + old) == (200, "image/png", image)
+    # The document is larger than 1 MB. The limit does not concern images.
+    run(*compose, "up", "-d", "--wait", env=dict(env, WIKI_DOCUMENTS_MAX_MB="1"))
+    assert "Download:" not in text(call(base, "wiki_read", {"path": ARTICLE}))
+    assert fetch(files + old_document)[0] == 404
+    # Turning documents off closes the links already given, images stay.
+    run(*compose, "up", "-d", "--wait", env=dict(env, WIKI_SERVE_DOCUMENTS="false"))
+    assert fetch(files + old_document)[0] == 404
+    assert fetch(files + old) == (200, "image/png", image)
 
     new_secret()
     run(*compose, "up", "-d", "--force-recreate", "--wait", "mcp", env=env)
-    assert fetch(files + old)[0] == 404
-    new = image_path(base, FILES_ORIGIN)
+    assert fetch(files + old)[0] == 404 and fetch(files + old_document)[0] == 404
+    new, new_document = image_path(base, FILES_ORIGIN), document_path(base, FILES_ORIGIN)
     assert new != old and fetch(files + new) == (200, "image/png", image)
+    assert new_document != old_document and download(files + new_document)[2] == document
 
     logs = run(*compose, "logs", "--no-color", "mcp", env=env)
-    assert not [p for p in (old, new) if p.split("/")[3] in logs], logs
+    assert not [p for p in (old, new, old_document, new_document) if p.split("/")[3] in logs], logs
 
 
 def give_to_sync_user(path):
@@ -289,7 +333,7 @@ def prepare(work, image):
     bare, clone = work / "repo.git", work / "clone"
     run("git", "init", "-q", "--bare", "-b", "main", str(bare))
     shutil.copytree(ROOT / "testdata/wiki", clone)
-    picture = add_image(clone)
+    picture, document = add_image(clone), add_document(clone, 1 << 20)
     git(clone, "init", "-q", "-b", "main")
     git(clone, "add", "-A")
     git(clone, "commit", "-q", "-m", "wiki")
@@ -323,7 +367,7 @@ secrets:
   git-token:
     file: {token}
 """)
-    return bare, clone, picture
+    return bare, clone, picture, document
 
 
 def free_port():
@@ -333,7 +377,7 @@ def free_port():
 
 
 def check(image, work):
-    bare, clone, picture = prepare(work, image)
+    bare, clone, picture, document = prepare(work, image)
     name, tag = image.rsplit(":", 1)
     proxy, proxy_env, port = proxy_kit(work)
     slug = "smoke-" + uuid.uuid4().hex[:8]
@@ -344,7 +388,8 @@ def check(image, work):
                WIKI_SLUG=slug, PROXY_NETWORK=proxy_env["PROXY_NETWORK"],
                WIKI_GIT_USERNAME="smoke", MCP_IMAGE=name, MCP_VERSION=tag)
     env.pop("COMPOSE_FILE", None)
-    env.pop("WIKI_ANALYTICS", None)
+    for key in ("WIKI_ANALYTICS", "WIKI_SERVE_DOCUMENTS", "WIKI_DOCUMENTS_MAX_MB"):
+        env.pop(key, None)
     compose = ["docker", "compose", "--project-directory", str(WIKI), "--env-file", os.devnull,
                "-f", str(WIKI / "compose.yml"), "-f", str(WIKI / "compose.https.yml"),
                "-f", str(work / "override.yml")]
@@ -446,7 +491,7 @@ def check(image, work):
         assert volumes == [env["COMPOSE_PROJECT_NAME"] + "_wiki"], volumes
         check_gaps(compose, env, base)
         check_analytics(compose, env, base)
-        check_files(compose, env, base, proxy, proxy_env, work, picture)
+        check_files(compose, env, base, proxy, proxy_env, work, picture, document)
     except BaseException:
         print(run(*compose, "logs", "--no-color", "--tail", "80", env=env), file=sys.stderr)
         raise
@@ -460,4 +505,4 @@ def check(image, work):
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
         check(sys.argv[1], Path(tmp))
-    print("Deploy kit, git-sync delivery, health states, closed port, gap log, analytics log, signed images, token secret, proxy and Host check OK")
+    print("Deploy kit, git-sync delivery, health states, closed port, gap log, analytics log, signed images and documents, token secret, proxy and Host check OK")

@@ -16,10 +16,11 @@ import tempfile
 import time
 import uuid
 from urllib.error import HTTPError
+from urllib.parse import quote
 from urllib.request import Request, urlopen
 
-from smoke_deploy import (AUTH, IMAGE, PROXY, ROOT, WIKI, add_image, fetch, git, give_to_sync_user,
-                          image_path, proxy_kit, run)
+from smoke_deploy import (AUTH, DOCUMENT, IMAGE, PROXY, ROOT, WIKI, add_document, add_image, document_path,
+                          download, fetch, git, give_to_sync_user, image_path, proxy_kit, run)
 
 SERVER_NAME = "wiki.example.internal"
 
@@ -49,12 +50,13 @@ def bare_wiki(work, name):
     index.write_text(index.read_text() + f"\nmarker-{name}\n")
     # Unlike in the other wikis, and long enough to break off a download.
     picture = add_image(clone, os.urandom(32 << 20) if name.startswith("hr-") else name.encode())
+    document = add_document(clone, 32 << 20 if name.startswith("hr-") else 1000)
     git(clone, "init", "-q", "-b", "main")
     git(clone, "add", "-A")
     git(clone, "commit", "-q", "-m", "wiki")
     git(clone, "push", "-q", str(bare), "main")
     run("chmod", "-R", "a+rX", str(bare))
-    return bare, picture
+    return bare, picture, document
 
 
 class Wiki:
@@ -71,7 +73,7 @@ class Wiki:
         secret.write_text(uuid.uuid4().hex + "\n")
         give_to_sync_user(secret)
         self.origin = f"https://{SERVER_NAME}:{proxy_env['PROXY_FILES_PORT']}"
-        bare, self.picture = bare_wiki(work, self.dir.name)
+        bare, self.picture, self.document = bare_wiki(work, self.dir.name)
         (self.dir / "override.yml").write_text(f"""
 services:
   git-sync:
@@ -90,6 +92,7 @@ MCP_IMAGE={repository}
 MCP_VERSION={tag}
 PROXY_NETWORK={proxy_env["PROXY_NETWORK"]}
 WIKI_FILES_ORIGIN={self.origin}
+WIKI_SERVE_DOCUMENTS=true
 """)
         self.env = {k: v for k, v in os.environ.items()
                     if not k.startswith(("WIKI_", "MCP_", "COMPOSE_", "PROXY_"))}
@@ -134,7 +137,7 @@ def check_no_token(proxy, env):
 
 
 def check_files(base, files, hr, sales):
-    """The file port gives images by signature only. Returns the path of the image of hr."""
+    """The file port gives files by signature only. Returns the paths of the image and the document of hr."""
     paths = {wiki: image_path(f"{base}/{wiki.slug}", wiki.origin) for wiki in (hr, sales)}
     for wiki, path in paths.items():
         assert fetch(files + path) == (200, "image/png", wiki.picture), path
@@ -151,24 +154,35 @@ def check_files(base, files, hr, sales):
     assert fetch(files + signed, method="POST")[0] == 404
     assert status(base + signed, {}) == 401
     assert status(base + signed) == 404
-    return signed
+
+    documents = {wiki: document_path(f"{base}/{wiki.slug}", wiki.origin) for wiki in (hr, sales)}
+    for wiki, path in documents.items():
+        assert download(files + path) == (200, Path(DOCUMENT).name, wiki.document), path
+    document = documents[hr]
+    assert download(files + document, {"Range": "bytes=1000-"}) == (206, Path(DOCUMENT).name, hr.document[1000:])
+    for path in [documents[sales].replace(sales.slug, hr.slug), document.replace(document.split("/")[3], signature)]:
+        assert fetch(files + path)[0] == 404, path
+    assert status(base + document, {}) == 401
+    return signed, document
 
 
-def check_files_log(proxy, env, files, signed, hr, context):
+def check_files_log(proxy, env, files, signed, document, hr, context):
     """TLS on the file port, and no signature in the log when something fails."""
     files = files.replace("http:", "https:")
     assert fetch(files + signed, context=context) == (200, "image/png", hr.picture)
     assert fetch(files.replace("https:", "http:") + signed)[0] == 400
-    with urlopen(files + signed, timeout=10, context=context) as response:
-        response.read(1000)
+    for path in (signed, document):
+        with urlopen(files + path, timeout=10, context=context) as response:
+            response.read(1000)
     hr.compose("stop", "mcp")
-    assert fetch(files + signed, context=context)[0] == 502
+    assert fetch(files + signed, context=context)[0] == 502 and fetch(files + document, context=context)[0] == 502
     want = ["aborting with incomplete response", f"/{hr.slug}/files/REDACTED"]
     deadline = time.monotonic() + 20
     while not all(line in (log := run(*proxy, "logs", "--no-color", "proxy", env=env)) for line in want):
         assert time.monotonic() < deadline, log
         time.sleep(0.5)
-    for secret in [signed.split("/")[3], Path(IMAGE).stem, signed.rsplit("/", 1)[1]]:
+    for secret in [signed.split("/")[3], Path(IMAGE).stem, signed.rsplit("/", 1)[1],
+                   document.split("/")[3], Path(DOCUMENT).stem, quote("Договор")]:
         assert secret not in log, log
 
 
@@ -215,7 +229,7 @@ def check(image, work):
         address = run(*proxy, "port", "proxy", "8082", env=env)
         assert address == f"127.0.0.1:{env['PROXY_FILES_PORT']}", address
         routed()
-        signed = check_files(base, files, hr, sales)
+        signed, document = check_files(base, files, hr, sales)
 
         # A second wiki must not answer for a name that is already taken.
         try:
@@ -254,7 +268,7 @@ secrets:
         routed(context, secure)
         assert status(f"{secure}/{hr.slug}/healthz", {}, context) == 401
         assert status(f"{base}/{hr.slug}/healthz") == 400
-        check_files_log(proxy, env, files, signed, hr, context)
+        check_files_log(proxy, env, files, signed, document, hr, context)
     except BaseException:
         print(run(*proxy, "logs", "--no-color", "--tail", "40", env=env), file=sys.stderr)
         raise

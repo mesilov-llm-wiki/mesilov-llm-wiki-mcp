@@ -72,6 +72,8 @@ stdio — клиент сам запускает контейнер:
 | `--files-url` | `WIKI_FILES_URL` | пусто, без [раздачи картинок](docs/operations.md#раздача-картинок) |
 | `--files-secret-file` | `WIKI_FILES_SECRET_FILE` | обязателен при `--files-url` |
 | `--files-addr` | `WIKI_FILES_ADDR` | `127.0.0.1:8082` при `--files-url` |
+| `--serve-documents` | `WIKI_SERVE_DOCUMENTS` | `false`, без [раздачи документов](docs/operations.md#раздача-документов) |
+| `--documents-max-mb` | `WIKI_DOCUMENTS_MAX_MB` | `100`, предел размера документа в мегабайтах |
 | `--transport` | `WIKI_TRANSPORT` | `http`, также `stdio` |
 | `--addr` | `WIKI_ADDR` | `127.0.0.1:8080` |
 | `--allow-any-host` | `WIKI_ALLOW_ANY_HOST` | `false`, защита Host включена |
