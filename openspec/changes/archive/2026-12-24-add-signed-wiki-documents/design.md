@@ -4,7 +4,7 @@
 
 Причины и объём — в proposal.md, требования — в specs. Порт файлов, подпись
 и маршрут Caddy описаны в
-[плане картинок](../archive/2026-12-24-add-signed-wiki-images/design.md):
+[плане картинок](../2026-12-24-add-signed-wiki-images/design.md):
 назначение в подписи и имя `files` заложены там под этот change.
 
 Проверено на Go 1.27.5:
