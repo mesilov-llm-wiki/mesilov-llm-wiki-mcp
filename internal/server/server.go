@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"path"
 	"regexp"
 	"strings"
 	"sync"
@@ -36,6 +37,9 @@ var linkInstructions string
 //go:embed images.md
 var imageInstructions string
 
+//go:embed documents.md
+var documentInstructions string
+
 //go:embed gaps.md
 var gapInstructions string
 
@@ -56,8 +60,11 @@ type Options struct {
 	BaseURL string
 	// ImageURL returns the address of a wiki image that opens in a browser
 	// without signing in. nil leaves pages and instructions unchanged.
-	ImageURL   func(path string) string
-	Logs, Gaps io.Writer
+	ImageURL func(path string) string
+	// DocumentURL returns the address that downloads a wiki document, or
+	// nothing for any other file. nil leaves answers and instructions unchanged.
+	DocumentURL func(w *corpus.Wiki, path string) string
+	Logs, Gaps  io.Writer
 	// Analytics receives one record per search or read, nil disables it.
 	Analytics io.Writer
 	// LogQueries adds the search text to analytics records.
@@ -98,6 +105,9 @@ func New(o Options) *mcp.Server {
 	}
 	if o.ImageURL != nil {
 		s.manual += "\n" + imageInstructions
+	}
+	if o.DocumentURL != nil {
+		s.manual += "\n" + documentInstructions
 	}
 	if o.Gaps != nil {
 		s.manual += "\n" + gapInstructions
@@ -140,6 +150,21 @@ func (s *service) urlLine(path string) string {
 		return ""
 	}
 	return "URL: " + s.BaseURL + files.EscapePath(path) + "\n"
+}
+
+var linkText = strings.NewReplacer("[", `\[`, "]", `\]`, "`", "\\`")
+
+// download returns a Markdown link that saves the document, ready to copy into
+// an answer, or nothing.
+func (s *service) download(w *corpus.Wiki, name string) string {
+	if s.DocumentURL == nil {
+		return ""
+	}
+	address := s.DocumentURL(w, name)
+	if address == "" {
+		return ""
+	}
+	return "Download: [" + linkText.Replace(path.Base(name)) + "](" + address + ")"
 }
 func text(s string) *mcp.CallToolResult {
 	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: s}}}

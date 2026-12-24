@@ -14,12 +14,12 @@ import (
 
 const testRaw = "https://raw.example/team/wiki/main/"
 
-func rawImage(path string) string { return testRaw + files.EscapePath(path) }
+func rawImage(path string) string { return testRaw + files.ReadablePath(path) }
 
 func TestImageAddresses(t *testing.T) {
 	dir := testwiki.Copy(t)
 	testwiki.Write(t, dir, "raw/x/план 1.png", testwiki.PNG)
-	const line, want = `![Схема](../raw/x/план%201.png "Рис. 1")`, `![Схема](` + testRaw + `raw/x/%D0%BF%D0%BB%D0%B0%D0%BD%201.png "Рис. 1")`
+	const line, want = `![Схема](../raw/x/план%201.png "Рис. 1")`, `![Схема](` + testRaw + `raw/x/план%201.png "Рис. 1")`
 	page := "---\ntype: Page\n---\n# A\n" + line + "\n[файл](../raw/x/план%201.png)\n"
 	testwiki.Write(t, dir, "knowledge/a.md", page)
 	testwiki.Write(t, dir, "knowledge/b.md", strings.Replace(page, "# A", "# B", 1))

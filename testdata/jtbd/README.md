@@ -9,7 +9,8 @@
 блок `okf-scan` в ответе — в [отчёте о блоке](okf-block-0.3.0.md),
 противоречие источников в `report_gap` — в [отчёте о противоречии](gap-conflict-0.3.0.md),
 парная приёмка общей политики чтения — в [отчёте о политике](shared-policy-0.3.0.md),
-адреса картинок с подписью — в [отчёте о картинках](signed-images-0.4.0.md).
+адреса картинок с подписью — в [отчёте о картинках](signed-images-0.4.0.md),
+ссылки на документы — в [отчёте о документах](signed-documents-0.4.0.md).
 
 - [60 вопросов для регрессионной проверки поиска](https://github.com/mesilov-llm-wiki/llm-wiki-tests/blob/1fe4bebb04a006ca1d65ee4bc26bbee9a011dae8/golden/search/hexlet-smm-bible.yaml)
 - [Снимок Hexlet и версия сканера](https://github.com/mesilov-llm-wiki/llm-wiki-tests/blob/1fe4bebb04a006ca1d65ee4bc26bbee9a011dae8/fixtures/hexlet-smm-bible.yaml)
@@ -129,6 +130,20 @@ diff -qr runs/J17-01/local runs/J17-01/mcp
 go build ./cmd/llm-wiki-mcp
 python3 scripts/check_image_answers.py --run sonnet --model claude-sonnet-5-5 --wiki ../hexlet-smm-bible-llm-wiki-example
 ```
+
+С `--set documents` скрипт проверяет ссылки на документы: временная копия вики
+получает статью с файлом «Договор подряда.docx», скачанный по ссылке файл
+сравнивается с файлом вики, а на просьбу дать файл ссылка обязательна.
+`--only` оставляет часть вопросов. Для проверки имён с кириллицей:
+
+```sh
+python3 scripts/check_image_answers.py --run glm --model glm-5.3-flash --provider zai \
+  --set documents --only contract clause --attempts 10 --wiki ../hexlet-smm-bible-llm-wiki-example
+```
+
+Повторяйте её, если меняется вид адреса, текст памятки о файлах или строка
+`Download:`. Выдумала ли модель пункт договора, скрипт не видит: ответы
+`clause` прочитайте сами.
 
 Одна модель — 15 запросов. Записи сессий и `result.json` остаются
 в `runs/images/<run>/`. Код выхода 1 — есть неверный адрес или сбой сессии.

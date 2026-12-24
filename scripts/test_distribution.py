@@ -70,12 +70,12 @@ class DistributionTest(unittest.TestCase):
         self.assertEqual(mcp["environment"]["WIKI_RAW_URL"],
                          "${WIKI_GIT_RAW_URL:+${WIKI_GIT_RAW_URL}/${WIKI_REF:-HEAD}${WIKI_SUBDIR:-}/}")
         self.assertNotRegex((ROOT / "deploy/wiki/.env.example").read_text(),
-                            r"(?m)^(WIKI_WEB_URL|WIKI_GIT_RAW_URL|WIKI_FILES_ORIGIN)=")
+                            r"(?m)^(WIKI_WEB_URL|WIKI_GIT_RAW_URL|WIKI_FILES_ORIGIN|WIKI_SERVE_DOCUMENTS|WIKI_DOCUMENTS_MAX_MB)=")
         self.assertNotIn("ports", sync)
         self.assertEqual(mcp["healthcheck"]["test"], ["CMD", "/llm-wiki-mcp", "--healthcheck"])
         env = (ROOT / "deploy/wiki/.env.example").read_text()
         self.assertNotRegex(env, r"(?m)^COMPOSE_FILE=.*(gaps|analytics|files)")
-        self.assertFalse([k for k in mcp["environment"] if "GAP" in k or "ANALYTICS" in k or "FILES" in k])
+        self.assertFalse([k for k in mcp["environment"] if "GAP" in k or "ANALYTICS" in k or "FILES" in k or "DOCUMENTS" in k])
         self.assertEqual(set(base["volumes"]), {"wiki"})
         gaps = self.compose("compose.gaps.yml")
         self.assertEqual(gaps["services"], {"mcp": {
@@ -95,7 +95,10 @@ class DistributionTest(unittest.TestCase):
                 "environment": {
                     "WIKI_FILES_URL": "${WIKI_FILES_ORIGIN:?set WIKI_FILES_ORIGIN in .env}/${WIKI_SLUG}",
                     "WIKI_FILES_ADDR": "0.0.0.0:8082",
-                    "WIKI_FILES_SECRET_FILE": "/run/secrets/files-secret"},
+                    "WIKI_FILES_SECRET_FILE": "/run/secrets/files-secret",
+                    # Documents need a setting of their own: the file alone gives images.
+                    "WIKI_SERVE_DOCUMENTS": "${WIKI_SERVE_DOCUMENTS:-false}",
+                    "WIKI_DOCUMENTS_MAX_MB": "${WIKI_DOCUMENTS_MAX_MB:-}"},
                 "secrets": ["files-secret"]}},
             "secrets": {"files-secret": {"file": "./secrets/files-secret"}}})
         self.assertRegex(env, r"(?m)^WIKI_SLUG=[a-z0-9][a-z0-9-]*$")

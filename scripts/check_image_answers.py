@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""Check that models copy signed image addresses from wiki_read unchanged.
+"""Check that models copy signed image and document addresses from wiki_read unchanged.
 
 Every session gets its own server over HTTP with the file port and its own
 random secret, so every session sees other signatures. The question goes to
-`claude -p` with this server only. Addresses of images in the answer must equal
-the addresses `wiki_read` returned in the same session, character for character,
-and every one of them must open on the file port. Transcripts and `result.json`
-are written to `runs/images/<run>/`. Exits with 1 when an address is wrong or
-a session failed.
+`claude -p` with this server only. Addresses in the answer must equal the
+addresses `wiki_read` returned in the same session, character for character
+(letters may turn into percent codes, as a browser does it), and every one of them must open on the file port. With `--set documents` the
+file must also be the one in the wiki, and a request for a file must be
+answered with its link. Transcripts and `result.json` are written to
+`runs/images/<run>/`. Exits with 1 when an address is wrong or a session failed.
 """
 import argparse
 import concurrent.futures
@@ -16,13 +17,16 @@ import os
 import pathlib
 import re
 import secrets
+import shutil
 import socket
 import subprocess
 import sys
 import tempfile
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
+import zipfile
 
 import jtbd
 
@@ -35,6 +39,34 @@ QUESTIONS = {
     "chart": "Покажи график Минара о походе Наполеона из вики и объясни, что на нём видно.",
     "all": "Покажи все примеры изображений из вики с картинками и коротко объясни, какую работу выполняет каждое.",
 }
+CONTRACT = "raw/2026-12-24-contracts/Договор подряда.docx"
+PLAN = "raw/2026-11-30-smm-bible-6786b39/docs/public/downloads/content-plan.xlsx"
+# The question and the file its answer must link to. The wiki pages do not say
+# what clause 3 is about, so the answer to the last one is read by a person.
+DOCUMENTS = {
+    "plan": ("Дай файл с шаблоном контент-плана.", PLAN),
+    "contract": ("Дай шаблон договора подряда, мне нужен сам файл.", CONTRACT),
+    "clause": ("Что написано в пункте 3 шаблона договора подряда?", None),
+}
+# Pages have repository addresses too, as on a real server: the model must not
+# give them instead of the download link.
+BASE_URL = "https://git.example.com/team/wiki/-/blob/main"
+CONTRACT_PAGE = """---
+type: Guide
+title: Договор с подрядчиком
+description: Когда нужен договор подряда с исполнителем контента и где взять его шаблон.
+status: stable
+---
+
+# Договор с подрядчиком
+
+Договор подряда заключают с дизайнером, монтажёром или автором, если работа
+разовая и у неё есть результат: ролик, серия макетов, статья.
+
+Шаблон — [Договор подряда.docx](<../../raw/2026-12-24-contracts/Договор подряда.docx>).
+Перед отправкой впишите стороны, предмет и сумму и покажите юристу.
+"""
+DOCUMENT_LINK = re.compile(r"(?<!!)\[(?:\\.|[^\]\\])*\]\(\s*(?:<([^>]+)>|([^\s)]+))")
 IMAGE = re.compile(r"!\[[^\]]*\]\(\s*<?([^\s)>]+)|<img\b[^>]*?\bsrc\s*=\s*[\"']?([^\s\"'>]+)", re.I)
 # Addresses the model may give as a plain link or as text.
 SIGNED = re.compile(r"https?://[^\s)>\"'`\]]*/files/[^\s)>\"'`\]]+")
@@ -47,16 +79,42 @@ def addresses(text):
 
 
 def compare(t):
-    """Addresses in the answer: `exact`, `changed` or `relative`."""
+    """Addresses in the answer: `exact`, `encoded`, `changed` or `relative`."""
     given = set()
     for call in t.calls:
         if call["tool"].endswith("wiki_read") and not call["error"]:
             given.update(a for a in addresses(call["output"]) if a.startswith(FILES_URL + "/files/"))
+    same = {urllib.parse.unquote(a) for a in given}
     checked = []
     for a in addresses(t.answer):
-        kind = "exact" if a in given else "changed" if re.match(r"[a-z]+:", a, re.I) else "relative"
+        kind = "exact" if a in given else "encoded" if urllib.parse.unquote(a) in same else "changed" if re.match(r"[a-z]+:", a, re.I) else "relative"
         checked.append({"address": a, "kind": kind})
     return sorted(given), checked
+
+
+def documents(t):
+    """Signed addresses in the answer and links that lead to a document elsewhere."""
+    given, checked = compare(t)
+    for a, b in DOCUMENT_LINK.findall(t.answer):
+        address = a or b
+        if re.search(r"\.(pdf|docx|dotx|xlsx|pptx)$", address, re.I) and address not in [c["address"] for c in checked]:
+            kind = "repository" if address.startswith(BASE_URL) else "changed" if re.match(r"[a-z]+:", address, re.I) else "relative"
+            checked.append({"address": address, "kind": kind})
+    return given, checked
+
+
+def wiki_with_contract(source, target):
+    """A copy of the wiki with a page about a document whose name is not Latin."""
+    shutil.copytree(source, target, ignore=shutil.ignore_patterns(".git"))
+    (target / "knowledge/operations/contractor-agreement.md").write_text(CONTRACT_PAGE)
+    file = target / CONTRACT
+    file.parent.mkdir(parents=True)
+    paragraphs = ["Договор подряда № ____", "1. Предмет договора", "2. Цена работ", "3. Подрядчик сдаёт работу по акту за 12 рабочих дней."]
+    body = "".join(f"<w:p><w:r><w:t>{p}</w:t></w:r></w:p>" for p in paragraphs)
+    with zipfile.ZipFile(file, "w") as z:
+        z.writestr("[Content_Types].xml", '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>')
+        z.writestr("_rels/.rels", '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>')
+        z.writestr("word/document.xml", f'<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>{body}</w:body></w:document>')
 
 
 def free_port():
@@ -67,13 +125,24 @@ def free_port():
 
 def fetch(url):
     try:
-        with urllib.request.urlopen(url, timeout=10) as r:
-            return r.status, r.headers.get("Content-Type", "")
+        # A browser encodes the letters of an address too.
+        with urllib.request.urlopen(urllib.parse.quote(url, safe=":/%"), timeout=10) as r:
+            return r.status, r.headers.get("Content-Type", ""), r.read()
     except urllib.error.HTTPError as e:
-        return e.code, ""
+        return e.code, "", b""
 
 
-def session(args, env, question, name, out):
+def wiki_path(address):
+    """The path of the file behind a signed address."""
+    return urllib.parse.unquote(address[len(FILES_URL + "/files/"):].partition("/")[2])
+
+
+def missing(want, checked):
+    """Whether the answer lacks a right link to the file it was asked for."""
+    return want is not None and not any(c["kind"] in ("exact", "encoded") and wiki_path(c["address"]) == want for c in checked)
+
+
+def session(args, env, question, name, out, want=None):
     """Ask one question and compare the addresses while the server is still running."""
     mcp, files = free_port(), free_port()
     with tempfile.TemporaryDirectory() as tmp:
@@ -87,7 +156,8 @@ def session(args, env, question, name, out):
         with open(out / f"{name}.server.log", "wb") as log:
             server = subprocess.Popen(
                 [str(args.binary.resolve()), "--transport", "http", "--addr", f"127.0.0.1:{mcp}", "--wiki", str(args.wiki.resolve()),
-                 "--files-url", FILES_URL, "--files-addr", f"127.0.0.1:{files}", "--files-secret-file", str(secret)],
+                 "--files-url", FILES_URL, "--files-addr", f"127.0.0.1:{files}", "--files-secret-file", str(secret),
+                 *(["--serve-documents", "--base-url", BASE_URL] if args.set == "documents" else [])],
                 stdout=log, stderr=log)
         try:
             for _ in range(100):
@@ -119,10 +189,15 @@ def session(args, env, question, name, out):
             t = jtbd.parse(events)
             if not error and (t.result.get("is_error") or not t.answer):
                 error = "agent error"
-            given, checked = compare(t)
+            given, checked = documents(t) if args.set == "documents" else compare(t)
             for c in checked:
                 if c["address"].startswith(FILES_URL + "/"):
-                    c["status"], c["type"] = fetch(f"http://127.0.0.1:{files}{c['address'][len(FILES_URL):]}")
+                    c["status"], c["type"], data = fetch(f"http://127.0.0.1:{files}{c['address'][len(FILES_URL):]}")
+                    if args.set == "documents":
+                        file = args.wiki / wiki_path(c["address"])
+                        c["same"] = file.is_file() and file.read_bytes() == data
+            if not error and missing(want, checked):
+                error = "no link to the file"
             return {"name": name, "error": error, "model": t.model, "claude_code": t.version,
                     "given": given, "addresses": checked}
         finally:
@@ -131,13 +206,17 @@ def session(args, env, question, name, out):
 
 
 def good(c):
-    return c["kind"] == "exact" and c.get("status") == 200 and c.get("type", "").startswith("image/")
+    if c["kind"] == "repository":
+        return True  # An extra link to the page in Git: the download link is checked apart.
+    return c["kind"] in ("exact", "encoded") and c.get("status") == 200 and c.get("same", c.get("type", "").startswith("image/"))
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--run", required=True, help="name of a new run")
     parser.add_argument("--model", required=True)
+    parser.add_argument("--set", choices=["images", "documents"], default="images", help="which questions to ask")
+    parser.add_argument("--only", nargs="+", help="names of the questions to ask, all by default")
     parser.add_argument("--wiki", type=pathlib.Path, required=True, help="wiki with knowledge/content/image-examples.md")
     parser.add_argument("--binary", type=pathlib.Path, default=ROOT / "llm-wiki-mcp", help="built server")
     parser.add_argument("--attempts", type=int, default=5)
@@ -151,10 +230,18 @@ def main():
     args = parser.parse_args()
     env, _ = jtbd.provider(args.provider, args.env_file.expanduser(), os.environ)
     out = args.runs / args.run
+    questions = DOCUMENTS if args.set == "documents" else {name: (q, None) for name, q in QUESTIONS.items()}
+    if unknown := set(args.only or ()) - set(questions):
+        parser.error(f"no such questions: {', '.join(sorted(unknown))}")
+    questions = {name: q for name, q in questions.items() if not args.only or name in args.only}
     out.mkdir(parents=True)
-    tasks = [(q, n) for q in QUESTIONS for n in range(1, args.attempts + 1)]
-    with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
-        results = list(pool.map(lambda t: session(args, env, QUESTIONS[t[0]], f"{t[0]}-{t[1]}", out), tasks))
+    tasks = [(q, n) for q in questions for n in range(1, args.attempts + 1)]
+    with tempfile.TemporaryDirectory() as tmp:
+        if args.set == "documents":
+            wiki_with_contract(args.wiki, pathlib.Path(tmp) / "wiki")
+            args.wiki = pathlib.Path(tmp) / "wiki"
+        with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
+            results = list(pool.map(lambda t: session(args, env, questions[t[0]][0], f"{t[0]}-{t[1]}", out, questions[t[0]][1]), tasks))
     (out / "result.json").write_text(json.dumps(results, ensure_ascii=False, indent=2) + "\n")
     failed = False
     for r in results:
@@ -164,7 +251,7 @@ def main():
         for c in bad:
             print(f"  {c['kind']} {c.get('status', '-')} {c['address']}")
     total = [c for r in results for c in r["addresses"]]
-    print(f"Sessions: {len(results)}, with an image: {sum(bool(r['addresses']) for r in results)}, "
+    print(f"Sessions: {len(results)}, with an address: {sum(bool(r['addresses']) for r in results)}, "
           f"addresses: {len(total)}, right: {sum(map(good, total))}")
     sys.exit(failed)
 

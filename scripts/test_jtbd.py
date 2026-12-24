@@ -8,6 +8,7 @@ import sys
 import tempfile
 import textwrap
 import unittest
+from urllib.parse import quote
 
 import yaml
 
@@ -298,6 +299,47 @@ class ImageAnswerTest(unittest.TestCase):
         self.assertTrue(check_image_answers.good(right))
         for change in [{"kind": "changed"}, {"status": 404}, {"type": "text/html"}]:
             self.assertFalse(check_image_answers.good({**right, **change}))
+
+
+class DocumentAnswerTest(unittest.TestCase):
+    """Links to documents in a recorded answer."""
+
+    PATH = check_image_answers.CONTRACT
+    RIGHT = check_image_answers.FILES_URL + "/files/0123456789abcdef0123456789abcdef/" + PATH.replace(" ", "%20")
+
+    def check(self, answer):
+        page = f"- {self.PATH} (binary) — Markdown — Download: [Договор подряда.docx]({self.RIGHT})\n"
+        _, checked = check_image_answers.documents(jtbd.parse(transcript(
+            answer, tool("mcp__wiki__wiki_read", {"path": "knowledge/a.md"}, page))))
+        return [c["kind"] for c in checked], check_image_answers.missing(self.PATH, checked)
+
+    def test_links(self):
+        git = check_image_answers.BASE_URL + "/" + quote(self.PATH)
+        for answer, want in {
+            f"[Договор подряда.docx]({self.RIGHT})": (["exact"], False),
+            f"Файл: {self.RIGHT}": (["exact"], False),
+            f"[a]({self.RIGHT.replace('abcdef0', 'abcdfe0')})": (["changed"], True),
+            # Letters turned into codes: the same address.
+            f"[a]({quote(self.RIGHT, safe=':/%')})": (["encoded"], False),
+            # What glm-5.3-flash did to percent codes: a lost space and a repeated syllable.
+            f"[a]({self.RIGHT.replace('%20', '')})": (["changed"], True),
+            f"[a]({quote(self.RIGHT.replace('Дого', 'Догого'), safe=':/%')})": (["changed"], True),
+            "[Договор](<../../raw/2026-12-24-contracts/Договор подряда.docx>)": (["relative"], True),
+            f"[Договор]({git})": (["repository"], True),
+            f"[Договор]({git}) [скачать]({self.RIGHT})": (["exact", "repository"], False),
+            "[Договор](https://example.com/a.docx)": (["changed"], True),
+            "Такого файла нет, см. [статью](https://example.com/a.md)": ([], True),
+        }.items():
+            self.assertEqual(self.check(answer), want, answer)
+        self.assertFalse(check_image_answers.missing(None, []))
+
+    def test_only_the_same_file_is_good(self):
+        right = {"address": self.RIGHT, "kind": "exact", "status": 200, "type": "application/pdf", "same": True}
+        self.assertTrue(check_image_answers.good(right))
+        self.assertTrue(check_image_answers.good({**right, "kind": "encoded"}))
+        for change in [{"kind": "relative"}, {"status": 404}, {"same": False}]:
+            self.assertFalse(check_image_answers.good({**right, **change}))
+        self.assertEqual(check_image_answers.wiki_path(self.RIGHT), self.PATH)
 
 
 if __name__ == "__main__":

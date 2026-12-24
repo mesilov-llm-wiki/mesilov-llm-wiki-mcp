@@ -25,9 +25,27 @@ const (
 	Binary    = "binary"
 	Directory = "directory"
 	ScanLimit = 2 << 20
+	// headSize is enough to tell a text file from a binary one in most cases.
+	headSize = 8192
 )
 
 var imageTypes = []string{"image/jpeg", "image/png", "image/webp", "image/gif"}
+
+// Documents are recognized by the extension and the first bytes together: DOCX
+// starts like any other ZIP archive. Formats that hold macros have extensions
+// of their own and are not here.
+var documentTypes = map[string]struct{ start, kind string }{
+	".pdf":  {"%PDF-", "application/pdf"},
+	".docx": {zipStart, office + "wordprocessingml.document"},
+	".dotx": {zipStart, office + "wordprocessingml.template"},
+	".xlsx": {zipStart, office + "spreadsheetml.sheet"},
+	".pptx": {zipStart, office + "presentationml.presentation"},
+}
+
+const (
+	zipStart = "PK\x03\x04"
+	office   = "application/vnd.openxmlformats-officedocument."
+)
 
 var ErrNotFound = errors.New("not found")
 
@@ -152,26 +170,30 @@ func (w *Wiki) read(p string, limit int64) (File, error) {
 	}
 	defer fd.Close()
 	preview := limit >= 0 && f.Size > limit
-	var r io.Reader = fd
-	if preview {
-		r = io.LimitReader(fd, 8192+utf8.UTFMax)
-	}
-	b, err := io.ReadAll(r)
+	b, err := io.ReadAll(io.LimitReader(fd, headSize+utf8.UTFMax))
 	if err != nil {
 		return File{}, err
 	}
-	if preview && len(b) > 8192 {
-		end := 8192
+	head := b
+	if len(b) > headSize {
+		end := headSize
 		for end < len(b) && !utf8.RuneStart(b[end]) {
 			end++
 		}
-		b = b[:end]
+		head = b[:end]
 	}
-	if utf8.Valid(b) && !bytes.Contains(b, []byte{0}) {
-		f.Kind = Text
-		if !preview {
+	text := isText(head)
+	// A binary file of any size is known by its head: the rest stays on disk.
+	if text && !preview {
+		if b, err = io.ReadAll(io.MultiReader(bytes.NewReader(b), fd)); err != nil {
+			return File{}, err
+		}
+		if text = isText(b); text {
 			f.Text = string(b)
 		}
+	}
+	if text {
+		f.Kind = Text
 	} else {
 		f.Kind = Binary
 		f.MIME = mime.TypeByExtension(path.Ext(n))
@@ -182,10 +204,38 @@ func (w *Wiki) read(p string, limit int64) (File, error) {
 	return f, nil
 }
 
+func isText(b []byte) bool { return utf8.Valid(b) && !bytes.Contains(b, []byte{0}) }
+
 // OpenImage opens a visible JPEG, PNG, WebP or GIF file for streaming and
 // returns its type. The content decides, not the extension. SVG is not an
 // image here: it can carry a script.
 func (w *Wiki) OpenImage(p string) (*os.File, string, error) {
+	return w.open(p, func(head []byte, _ int64) string {
+		if kind := http.DetectContentType(head); slices.Contains(imageTypes, kind) {
+			return kind
+		}
+		return ""
+	})
+}
+
+// OpenDocument opens a visible PDF or Office file of at most limit bytes for
+// streaming and returns its type.
+func (w *Wiki) OpenDocument(p string, limit int64) (*os.File, string, error) {
+	want, ok := documentTypes[strings.ToLower(path.Ext(p))]
+	if !ok {
+		return nil, "", ErrNotFound
+	}
+	return w.open(p, func(head []byte, size int64) string {
+		if size <= limit && bytes.HasPrefix(head, []byte(want.start)) {
+			return want.kind
+		}
+		return ""
+	})
+}
+
+// open returns a visible file and its type, unless detect returns none for
+// the first bytes and the size.
+func (w *Wiki) open(p string, detect func(head []byte, size int64) string) (*os.File, string, error) {
 	n, err := Normalize(p)
 	if err != nil {
 		return nil, "", err
@@ -202,8 +252,8 @@ func (w *Wiki) OpenImage(p string) (*os.File, string, error) {
 	if got, err := fd.Stat(); err == nil && os.SameFile(info, got) {
 		head := make([]byte, 512)
 		size, _ := io.ReadFull(fd, head)
-		kind := http.DetectContentType(head[:size])
-		if _, err := fd.Seek(0, io.SeekStart); err == nil && slices.Contains(imageTypes, kind) {
+		kind := detect(head[:size], got.Size())
+		if _, err := fd.Seek(0, io.SeekStart); err == nil && kind != "" {
 			return fd, kind, nil
 		}
 	}

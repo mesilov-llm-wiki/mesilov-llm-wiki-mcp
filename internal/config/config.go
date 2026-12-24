@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/mesilov-llm-wiki/mesilov-llm-wiki-mcp/internal/corpus"
@@ -24,7 +25,10 @@ type Config struct {
 	RawURL string
 	// FilesURL is the public address of the file server, FilesAddr the one it
 	// listens on. Both are empty when the server serves no files.
-	FilesURL, FilesAddr, FilesSecretFile           string
+	FilesURL, FilesAddr, FilesSecretFile string
+	// ServeDocuments adds documents of at most DocumentLimit bytes.
+	ServeDocuments                                 bool
+	DocumentLimit                                  int64
 	ReportGaps, AllowAnyHost, HealthCheck, Version bool
 	// Analytics is off, pages or queries.
 	Analytics, AnalyticsLog string
@@ -42,6 +46,8 @@ func Parse(args []string, env func(string) string) (Config, error) {
 	flags.StringVar(&c.FilesURL, "files-url", env("WIKI_FILES_URL"), "public address of the file port, turns on signed images")
 	flags.StringVar(&c.FilesSecretFile, "files-secret-file", env("WIKI_FILES_SECRET_FILE"), "file with the secret for signatures")
 	flags.StringVar(&c.FilesAddr, "files-addr", env("WIKI_FILES_ADDR"), "HTTP address of the file port")
+	flags.BoolVar(&c.ServeDocuments, "serve-documents", false, "serve documents on the file port too")
+	maxMB := flags.String("documents-max-mb", env("WIKI_DOCUMENTS_MAX_MB"), "largest document to serve, in megabytes")
 	flags.StringVar(&c.Transport, "transport", env("WIKI_TRANSPORT"), "http or stdio")
 	flags.StringVar(&c.Addr, "addr", env("WIKI_ADDR"), "HTTP address")
 	flags.StringVar(&c.GapLog, "gap-log", env("WIKI_GAP_LOG"), "external log file")
@@ -79,7 +85,7 @@ func Parse(args []string, env func(string) string) (Config, error) {
 	}
 	seen := map[string]bool{}
 	flags.Visit(func(f *flag.Flag) { seen[f.Name] = true })
-	for name, dst := range map[string]*bool{"allow-any-host": &c.AllowAnyHost, "report-gaps": &c.ReportGaps} {
+	for name, dst := range map[string]*bool{"allow-any-host": &c.AllowAnyHost, "report-gaps": &c.ReportGaps, "serve-documents": &c.ServeDocuments} {
 		if seen[name] {
 			continue
 		}
@@ -116,6 +122,9 @@ func Parse(args []string, env func(string) string) (Config, error) {
 	if err = c.checkFiles(); err != nil {
 		return c, err
 	}
+	if c.DocumentLimit, err = megabytes(*maxMB); err != nil {
+		return c, err
+	}
 	if c.ReportGaps && c.GapLog == "" {
 		return c, errors.New("--gap-log or WIKI_GAP_LOG required for gap reporting")
 	}
@@ -140,6 +149,9 @@ func Parse(args []string, env func(string) string) (Config, error) {
 // checkFiles rejects settings that would leave images silently broken.
 func (c *Config) checkFiles() error {
 	const address, secret = "--files-url or WIKI_FILES_URL", "--files-secret-file or WIKI_FILES_SECRET_FILE"
+	if c.ServeDocuments && c.FilesURL == "" {
+		return errors.New("--serve-documents or WIKI_SERVE_DOCUMENTS requires " + address)
+	}
 	if c.FilesURL == "" && c.FilesSecretFile == "" && c.FilesAddr == "" {
 		return nil
 	}
@@ -161,6 +173,18 @@ func (c *Config) checkFiles() error {
 	var err error
 	c.FilesURL, err = webAddress(c.FilesURL, address, "https")
 	return err
+}
+
+// megabytes returns the document limit in bytes, 100 MB by default.
+func megabytes(value string) (int64, error) {
+	if value == "" {
+		value = "100"
+	}
+	n, err := strconv.ParseUint(value, 10, 16)
+	if err != nil || n < 1 || n > 10000 {
+		return 0, errors.New("--documents-max-mb or WIKI_DOCUMENTS_MAX_MB must be a whole number from 1 to 10000")
+	}
+	return int64(n) << 20, nil
 }
 
 // FilesSecret reads the signing secret. Errors never repeat the content.
