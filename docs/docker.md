@@ -7,7 +7,7 @@
 ```sh
 docker run --rm --user "$(id -u):$(id -g)" -p 127.0.0.1:8080:8080 \
   -v "$PWD/wiki:/wiki:ro" \
-  ghcr.io/mesilov-llm-wiki/mcp:0.3.0 --wiki /wiki --addr 0.0.0.0:8080
+  ghcr.io/mesilov-llm-wiki/mcp:0.4.0 --wiki /wiki --addr 0.0.0.0:8080
 ```
 
 ## Что учитывать
@@ -41,7 +41,7 @@ docker run --rm --user "$(id -u):$(id -g)" -p 127.0.0.1:8080:8080 \
 ```sh
 docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges \
   -p 127.0.0.1:8080:8080 -v "$PWD/wiki:/wiki:ro" \
-  ghcr.io/mesilov-llm-wiki/mcp:0.3.0 --wiki /wiki --addr 0.0.0.0:8080
+  ghcr.io/mesilov-llm-wiki/mcp:0.4.0 --wiki /wiki --addr 0.0.0.0:8080
 ```
 
 ## Настройка через окружение
@@ -53,7 +53,7 @@ docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges \
 docker run --rm --user "$(id -u):$(id -g)" -p 127.0.0.1:8080:8080 \
   -v "$PWD/wiki:/wiki:ro" \
   -e WIKI_ROOT=/wiki -e WIKI_ADDR=0.0.0.0:8080 -e WIKI_NAME=team \
-  ghcr.io/mesilov-llm-wiki/mcp:0.3.0
+  ghcr.io/mesilov-llm-wiki/mcp:0.4.0
 ```
 
 Чтобы ответы содержали ссылки на страницы вики, добавьте
@@ -64,7 +64,7 @@ docker run --rm --user "$(id -u):$(id -g)" -p 127.0.0.1:8080:8080 \
 за порт и кто может открыть ссылку — в
 [operations.md](operations.md#раздача-картинок). Файл секрета должен читать
 пользователь контейнера. Порт опубликован на loopback, перед ним нужен прокси
-с TLS. Нужен образ новее 0.3.0. Чтобы на этом же порту скачивались документы,
+с TLS. Нужен образ 0.4.0 или новее. Чтобы на этом же порту скачивались документы,
 добавьте `-e WIKI_SERVE_DOCUMENTS=true`.
 
 ```sh
@@ -74,7 +74,7 @@ docker run --rm --user "$(id -u):$(id -g)" \
   -e WIKI_ROOT=/wiki -e WIKI_ADDR=0.0.0.0:8080 -e WIKI_FILES_ADDR=0.0.0.0:8082 \
   -e WIKI_FILES_URL=https://wiki.example.internal:8444 \
   -e WIKI_FILES_SECRET_FILE=/run/secrets/files-secret \
-  ghcr.io/mesilov-llm-wiki/mcp:0.3.0
+  ghcr.io/mesilov-llm-wiki/mcp:0.4.0
 ```
 
 ## Проверка здоровья
@@ -111,7 +111,7 @@ services:
 mkdir -p logs
 docker run --rm --user "$(id -u):$(id -g)" -p 127.0.0.1:8080:8080 \
   -v "$PWD/wiki:/wiki:ro" -v "$PWD/logs:/logs" \
-  ghcr.io/mesilov-llm-wiki/mcp:0.3.0 --wiki /wiki --addr 0.0.0.0:8080 \
+  ghcr.io/mesilov-llm-wiki/mcp:0.4.0 --wiki /wiki --addr 0.0.0.0:8080 \
   --report-gaps --gap-log /logs/gaps.jsonl
 ```
 
@@ -127,7 +127,7 @@ UID для такого тома не подойдёт. Всегда подкл�
 Клиент сам запускает контейнер. Флаг `-i` обязателен, порт не нужен.
 
 ```json
-{"mcpServers":{"team":{"command":"docker","args":["run","-i","--rm","-v","/srv/team:/wiki:ro","ghcr.io/mesilov-llm-wiki/mcp:0.3.0","--transport","stdio","--wiki","/wiki"]}}}
+{"mcpServers":{"team":{"command":"docker","args":["run","-i","--rm","-v","/srv/team:/wiki:ro","ghcr.io/mesilov-llm-wiki/mcp:0.4.0","--transport","stdio","--wiki","/wiki"]}}}
 ```
 
 ## Обновление вики
