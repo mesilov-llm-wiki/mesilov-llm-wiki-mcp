@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"time"
@@ -40,6 +41,15 @@ func run() error {
 	if cfg.RawURL != "" {
 		opts.ImageURL = func(path string) string { return cfg.RawURL + files.EscapePath(path) }
 	}
+	var fileServer *files.Server
+	if cfg.FilesURL != "" {
+		secret, err := cfg.FilesSecret()
+		if err != nil {
+			return err
+		}
+		fileServer = files.New(cfg.Root, cfg.FilesURL, secret)
+		opts.ImageURL = fileServer.ImageURL
+	}
 	gaps, err := cfg.OpenGaps()
 	if err != nil {
 		return fmt.Errorf("cannot open gap log: %w", err)
@@ -61,8 +71,28 @@ func run() error {
 	if cfg.Transport == "stdio" {
 		return srv.Run(context.Background(), &mcp.StdioTransport{})
 	}
-	h := &http.Server{Addr: cfg.Addr, Handler: handler(cfg, srv), ReadHeaderTimeout: 10 * time.Second}
-	return h.ListenAndServe()
+	// Both ports open before the first request, or the process ends.
+	ln, err := net.Listen("tcp", cfg.Addr)
+	if err != nil {
+		return err
+	}
+	defer ln.Close()
+	failed := make(chan error, 2)
+	if fileServer != nil {
+		// A port of its own: browsers reach it, and it cannot lead to /mcp
+		// whatever the proxy in front does.
+		filesLn, err := net.Listen("tcp", cfg.FilesAddr)
+		if err != nil {
+			return fmt.Errorf("cannot open file port: %w", err)
+		}
+		defer filesLn.Close()
+		h := &http.Server{Handler: fileServer, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute,
+			DisableGeneralOptionsHandler: true}
+		go func() { failed <- h.Serve(filesLn) }()
+	}
+	h := &http.Server{Handler: handler(cfg, srv), ReadHeaderTimeout: 10 * time.Second}
+	go func() { failed <- h.Serve(ln) }()
+	return <-failed
 }
 
 func handler(cfg config.Config, srv *mcp.Server) http.Handler {

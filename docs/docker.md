@@ -60,6 +60,22 @@ docker run --rm --user "$(id -u):$(id -g)" -p 127.0.0.1:8080:8080 \
 `-e WIKI_BASE_URL=https://github.com/team/wiki/blob/main/`. Нужен образ 0.3.0
 или новее. Подробнее — в [tools.md](tools.md#адреса-страниц).
 
+Картинки из закрытой вики сервер отдаёт на отдельном порту, 8082. Что это
+за порт и кто может открыть ссылку — в
+[operations.md](operations.md#раздача-картинок). Файл секрета должен читать
+пользователь контейнера. Порт опубликован на loopback, перед ним нужен прокси
+с TLS. Нужен образ новее 0.3.0.
+
+```sh
+docker run --rm --user "$(id -u):$(id -g)" \
+  -p 127.0.0.1:8080:8080 -p 127.0.0.1:8082:8082 \
+  -v "$PWD/wiki:/wiki:ro" -v "$PWD/files-secret:/run/secrets/files-secret:ro" \
+  -e WIKI_ROOT=/wiki -e WIKI_ADDR=0.0.0.0:8080 -e WIKI_FILES_ADDR=0.0.0.0:8082 \
+  -e WIKI_FILES_URL=https://wiki.example.internal:8444 \
+  -e WIKI_FILES_SECRET_FILE=/run/secrets/files-secret \
+  ghcr.io/mesilov-llm-wiki/mcp:0.3.0
+```
+
 ## Проверка здоровья
 
 `llm-wiki-mcp --healthcheck` один раз запрашивает `/healthz` работающего

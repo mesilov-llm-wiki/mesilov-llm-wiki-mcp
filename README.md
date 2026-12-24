@@ -69,6 +69,9 @@ stdio — клиент сам запускает контейнер:
 | `--description` | `WIKI_DESCRIPTION` | пусто |
 | `--base-url` | `WIKI_BASE_URL` | пусто, без [адресов страниц](docs/tools.md#адреса-страниц) |
 | `--raw-url` | `WIKI_RAW_URL` | пусто, без [адресов картинок](docs/tools.md#картинки-в-ответе) |
+| `--files-url` | `WIKI_FILES_URL` | пусто, без [раздачи картинок](docs/operations.md#раздача-картинок) |
+| `--files-secret-file` | `WIKI_FILES_SECRET_FILE` | обязателен при `--files-url` |
+| `--files-addr` | `WIKI_FILES_ADDR` | `127.0.0.1:8082` при `--files-url` |
 | `--transport` | `WIKI_TRANSPORT` | `http`, также `stdio` |
 | `--addr` | `WIKI_ADDR` | `127.0.0.1:8080` |
 | `--allow-any-host` | `WIKI_ALLOW_ANY_HOST` | `false`, защита Host включена |

@@ -2,6 +2,7 @@
 package config
 
 import (
+	"bytes"
 	"errors"
 	"flag"
 	"fmt"
@@ -20,7 +21,10 @@ type Config struct {
 	Root, Name, Description, BaseURL, Transport, Addr, GapLog string
 	// RawURL is the public address of the wiki files. Like BaseURL, it ends
 	// with a slash or is empty.
-	RawURL                                         string
+	RawURL string
+	// FilesURL is the public address of the file server, FilesAddr the one it
+	// listens on. Both are empty when the server serves no files.
+	FilesURL, FilesAddr, FilesSecretFile           string
 	ReportGaps, AllowAnyHost, HealthCheck, Version bool
 	// Analytics is off, pages or queries.
 	Analytics, AnalyticsLog string
@@ -35,6 +39,9 @@ func Parse(args []string, env func(string) string) (Config, error) {
 	flags.StringVar(&c.Description, "description", env("WIKI_DESCRIPTION"), "wiki description")
 	flags.StringVar(&c.BaseURL, "base-url", env("WIKI_BASE_URL"), "web address of the wiki root, including the branch")
 	flags.StringVar(&c.RawURL, "raw-url", env("WIKI_RAW_URL"), "public address of the raw wiki files, including the branch")
+	flags.StringVar(&c.FilesURL, "files-url", env("WIKI_FILES_URL"), "public address of the file port, turns on signed images")
+	flags.StringVar(&c.FilesSecretFile, "files-secret-file", env("WIKI_FILES_SECRET_FILE"), "file with the secret for signatures")
+	flags.StringVar(&c.FilesAddr, "files-addr", env("WIKI_FILES_ADDR"), "HTTP address of the file port")
 	flags.StringVar(&c.Transport, "transport", env("WIKI_TRANSPORT"), "http or stdio")
 	flags.StringVar(&c.Addr, "addr", env("WIKI_ADDR"), "HTTP address")
 	flags.StringVar(&c.GapLog, "gap-log", env("WIKI_GAP_LOG"), "external log file")
@@ -106,6 +113,9 @@ func Parse(args []string, env func(string) string) (Config, error) {
 	if c.RawURL, err = webAddress(c.RawURL, "--raw-url or WIKI_RAW_URL", "https"); err != nil {
 		return c, err
 	}
+	if err = c.checkFiles(); err != nil {
+		return c, err
+	}
 	if c.ReportGaps && c.GapLog == "" {
 		return c, errors.New("--gap-log or WIKI_GAP_LOG required for gap reporting")
 	}
@@ -125,6 +135,63 @@ func Parse(args []string, env func(string) string) (Config, error) {
 		return c, err
 	}
 	return c, w.Close()
+}
+
+// checkFiles rejects settings that would leave images silently broken.
+func (c *Config) checkFiles() error {
+	const address, secret = "--files-url or WIKI_FILES_URL", "--files-secret-file or WIKI_FILES_SECRET_FILE"
+	if c.FilesURL == "" && c.FilesSecretFile == "" && c.FilesAddr == "" {
+		return nil
+	}
+	if c.FilesURL == "" {
+		return errors.New(address + " required to serve files")
+	}
+	if c.FilesSecretFile == "" {
+		return errors.New(secret + " required to serve files")
+	}
+	if c.RawURL != "" {
+		return errors.New("set either --raw-url (WIKI_RAW_URL) or --files-url (WIKI_FILES_URL), not both")
+	}
+	if c.Transport != "http" {
+		return errors.New("--files-url (WIKI_FILES_URL) works only with the http transport")
+	}
+	if c.FilesAddr == "" {
+		c.FilesAddr = "127.0.0.1:8082"
+	}
+	var err error
+	c.FilesURL, err = webAddress(c.FilesURL, address, "https")
+	return err
+}
+
+// FilesSecret reads the signing secret. Errors never repeat the content.
+func (c Config) FilesSecret() ([]byte, error) {
+	const setting = "--files-secret-file or WIKI_FILES_SECRET_FILE"
+	// A secret inside the wiki could be read like any page.
+	file, err := filepath.EvalSymlinks(c.FilesSecretFile)
+	if err != nil {
+		return nil, fmt.Errorf("cannot read %s: %w", setting, err)
+	}
+	root, err := filepath.EvalSymlinks(c.Root)
+	if err != nil {
+		return nil, err
+	}
+	if root, err = filepath.Abs(root); err != nil {
+		return nil, err
+	}
+	if file, err = filepath.Abs(file); err != nil {
+		return nil, err
+	}
+	if rel, err := filepath.Rel(root, file); err == nil && filepath.IsLocal(rel) {
+		return nil, errors.New(setting + " must be outside the wiki")
+	}
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return nil, fmt.Errorf("cannot read %s: %w", setting, err)
+	}
+	if data = bytes.TrimSpace(data); len(data) < 32 {
+		return nil, errors.New(setting + " must hold at least 32 bytes, for example from openssl rand -hex 32")
+	}
+	return data, nil
 }
 
 // webAddress returns the address with one trailing slash, ready to append an

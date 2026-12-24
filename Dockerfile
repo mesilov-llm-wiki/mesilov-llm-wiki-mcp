@@ -18,5 +18,6 @@ COPY --from=build /out/llm-wiki-mcp /llm-wiki-mcp
 # the image user, group 65533 is the user of deploy/.
 COPY --from=build --chown=65532:65533 /out/dirs/ /
 USER 65532:65532
-EXPOSE 8080
+# 8082 is the file port, open only with WIKI_FILES_URL.
+EXPOSE 8080 8082
 ENTRYPOINT ["/llm-wiki-mcp"]
