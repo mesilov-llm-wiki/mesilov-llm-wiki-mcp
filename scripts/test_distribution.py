@@ -67,12 +67,15 @@ class DistributionTest(unittest.TestCase):
         self.assertEqual(sync["environment"]["GITSYNC_REF"], "${WIKI_REF:-HEAD}")
         self.assertEqual(mcp["environment"]["WIKI_BASE_URL"],
                          "${WIKI_WEB_URL:+${WIKI_WEB_URL}/${WIKI_REF:-HEAD}${WIKI_SUBDIR:-}/}")
-        self.assertNotRegex((ROOT / "deploy/wiki/.env.example").read_text(), r"(?m)^WIKI_WEB_URL=")
+        self.assertEqual(mcp["environment"]["WIKI_RAW_URL"],
+                         "${WIKI_GIT_RAW_URL:+${WIKI_GIT_RAW_URL}/${WIKI_REF:-HEAD}${WIKI_SUBDIR:-}/}")
+        self.assertNotRegex((ROOT / "deploy/wiki/.env.example").read_text(),
+                            r"(?m)^(WIKI_WEB_URL|WIKI_GIT_RAW_URL|WIKI_FILES_ORIGIN)=")
         self.assertNotIn("ports", sync)
         self.assertEqual(mcp["healthcheck"]["test"], ["CMD", "/llm-wiki-mcp", "--healthcheck"])
         env = (ROOT / "deploy/wiki/.env.example").read_text()
-        self.assertNotRegex(env, r"(?m)^COMPOSE_FILE=.*(gaps|analytics)")
-        self.assertFalse([k for k in mcp["environment"] if "GAP" in k or "ANALYTICS" in k])
+        self.assertNotRegex(env, r"(?m)^COMPOSE_FILE=.*(gaps|analytics|files)")
+        self.assertFalse([k for k in mcp["environment"] if "GAP" in k or "ANALYTICS" in k or "FILES" in k])
         self.assertEqual(set(base["volumes"]), {"wiki"})
         gaps = self.compose("compose.gaps.yml")
         self.assertEqual(gaps["services"], {"mcp": {
@@ -86,6 +89,15 @@ class DistributionTest(unittest.TestCase):
             "volumes": ["logs:/logs"]}})
         self.assertEqual(analytics["volumes"], gaps["volumes"])
         self.assertNotRegex(env, r"(?m)^WIKI_ANALYTICS=")
+        # Only mcp gets the secret, and the file port stays inside the proxy network.
+        self.assertEqual(self.compose("compose.files.yml"), {
+            "services": {"mcp": {
+                "environment": {
+                    "WIKI_FILES_URL": "${WIKI_FILES_ORIGIN:?set WIKI_FILES_ORIGIN in .env}/${WIKI_SLUG}",
+                    "WIKI_FILES_ADDR": "0.0.0.0:8082",
+                    "WIKI_FILES_SECRET_FILE": "/run/secrets/files-secret"},
+                "secrets": ["files-secret"]}},
+            "secrets": {"files-secret": {"file": "./secrets/files-secret"}}})
         self.assertRegex(env, r"(?m)^WIKI_SLUG=[a-z0-9][a-z0-9-]*$")
         for name in ["compose.yml", "compose.ssh.yml", "compose.https.yml",
                      "compose.gaps.yml", "compose.analytics.yml"]:
@@ -102,13 +114,16 @@ class DistributionTest(unittest.TestCase):
         self.assertRegex(service["image"], r"^caddy:2\.\d+\.\d+$")
         self.assertEqual(service["environment"]["PROXY_TOKEN"], "${PROXY_TOKEN:?set PROXY_TOKEN in .env}")
         self.assertEqual(service["ports"], ["${PROXY_PUBLISH:-127.0.0.1}:${PROXY_PORT:-8443}:8080"])
+        self.assertEqual(self.compose("../proxy/compose.files.yml"), {"services": {"proxy": {
+            "ports": ["${PROXY_FILES_PUBLISH:-127.0.0.1}:${PROXY_FILES_PORT:-8444}:8082"]}}})
         self.assertEqual(proxy["networks"]["wikis"]["name"],
                          self.compose("compose.yml")["networks"]["proxy"]["name"])
         env = (ROOT / "deploy/proxy/.env.example").read_text()
         self.assertRegex(env, r"(?m)^PROXY_TOKEN=$")
         self.assertRegex(env, r"(?m)^COMPOSE_FILE=.*compose\.tls\.yml$")
-        self.assertNotRegex(env, r"(?m)^PROXY_PUBLISH=")
-        for path in ["proxy/.env", "wiki/.env", "proxy/secrets/tls.key", "wiki/secrets/git-ssh-key"]:
+        self.assertNotRegex(env, r"(?m)^PROXY_(FILES_)?PUBLISH=")
+        for path in ["proxy/.env", "wiki/.env", "proxy/secrets/tls.key", "wiki/secrets/git-ssh-key",
+                     "wiki/secrets/files-secret"]:
             ignored = subprocess.run(["git", "check-ignore", "-q", "deploy/" + path], cwd=ROOT)
             self.assertEqual(ignored.returncode, 0, path)
 

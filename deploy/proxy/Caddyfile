@@ -3,6 +3,15 @@
 	auto_https off
 	# Клиент, который обращается по IP, не передаёт имя сервера.
 	default_sni {$PROXY_SERVER_NAME:localhost}
+	# Адрес картинки открывает её без токена, поэтому в журнале его быть
+	# не должно. Caddy пишет адрес, если вики не отвечает или браузер прервал
+	# скачивание. Остаётся начало пути, по нему видно, какая вики не отвечает.
+	log {
+		format filter {
+			wrap json
+			request>uri regexp "/files/.*" "/files/REDACTED"
+		}
+	}
 }
 
 :8080 {
@@ -20,6 +29,28 @@
 	handle @wiki {
 		rewrite * {re.wiki.2}
 		reverse_proxy wiki-{re.wiki.1}:8080 {
+			header_up -Authorization
+		}
+	}
+
+	handle {
+		respond 404
+	}
+}
+
+# Файлы для браузеров. Порт публикует compose.files.yml. Токена здесь нет:
+# доступ даёт подпись в адресе, её проверяет сервер вики.
+:8082 {
+	{$PROXY_TLS}
+
+	# /hr/files/<подпись>/<путь> ведёт на порт файлов контейнера wiki-hr.
+	@file {
+		method GET HEAD
+		path_regexp file ^/([a-z0-9][a-z0-9-]*)/files/[0-9a-f]{32}/.+$
+	}
+	handle @file {
+		uri path_regexp ^/[a-z0-9-]+/files/ /files/
+		reverse_proxy wiki-{re.file.1}:8082 {
 			header_up -Authorization
 		}
 	}
