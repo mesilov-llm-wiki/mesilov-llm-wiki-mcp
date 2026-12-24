@@ -13,6 +13,7 @@ import yaml
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
+import check_image_answers  # noqa: E402
 import jtbd  # noqa: E402
 
 LABEL = "🔍 okf-scan: 🛑 frequency устарела с 2026-12-10T00:00:00Z"
@@ -260,6 +261,43 @@ class ReportTest(unittest.TestCase):
         text = jtbd.render(s)
         self.assertIn("| mcp | 0/1 |", text)
         self.assertIn("J01-01 mcp-2: pass", text)
+
+
+class ImageAnswerTest(unittest.TestCase):
+    """Addresses in a recorded answer against those wiki_read returned."""
+
+    BASE = check_image_answers.FILES_URL + "/files/"
+    RIGHT = BASE + "0123456789abcdef0123456789abcdef/raw/a%20b.png"
+
+    def compare(self, answer, page=f"![A]({RIGHT})"):
+        return check_image_answers.compare(jtbd.parse(transcript(
+            answer, tool("mcp__wiki__wiki_read", {"path": "knowledge/a.md"}, page))))
+
+    def test_kinds(self):
+        distorted = self.RIGHT.replace("abcdef0", "abcdfe0")
+        given, checked = self.compare(
+            f"![A]({self.RIGHT})\n![B]({distorted})\n![C](../raw/a.png)\n![A again]({self.RIGHT})")
+        self.assertEqual(given, [self.RIGHT])
+        self.assertEqual([(c["address"], c["kind"]) for c in checked],
+                         [(self.RIGHT, "exact"), (distorted, "changed"), ("../raw/a.png", "relative")])
+
+    def test_other_forms(self):
+        """An address counts in HTML, in a link and in plain text, and with another host."""
+        host = self.RIGHT.replace("wiki-files", "wiki-file")
+        for answer in [f'<img alt="x" src="{host}">', f"[график]({host})", f"Адрес: {host}", f"![x](<{host}>)"]:
+            self.assertEqual(self.compare(answer)[1], [{"address": host, "kind": "changed"}], answer)
+        self.assertEqual(self.compare("Без картинок, см. [статью](https://example.com/a.md)")[1], [])
+
+    def test_structured_output(self):
+        """Clients may show the page as JSON."""
+        page = json.dumps({"results": [{"text": f'![A \\"x\\"]({self.RIGHT})\n'}]})
+        self.assertEqual(self.compare(f"![A]({self.RIGHT})", page)[1][0]["kind"], "exact")
+
+    def test_only_a_right_opening_image_is_good(self):
+        right = {"address": self.RIGHT, "kind": "exact", "status": 200, "type": "image/png"}
+        self.assertTrue(check_image_answers.good(right))
+        for change in [{"kind": "changed"}, {"status": 404}, {"type": "text/html"}]:
+            self.assertFalse(check_image_answers.good({**right, **change}))
 
 
 if __name__ == "__main__":
