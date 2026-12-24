@@ -252,8 +252,11 @@ def check_files(compose, env, base, proxy, proxy_env, work, image):
     sudo = "" if os.geteuid() == 0 else "sudo -n "
 
     def new_secret():
-        run("bash", "-o", "pipefail", "-c", "openssl rand -hex 32 | "
-            f"{sudo}install -o {SYNC_UID} -g {SYNC_UID} -m 0400 /dev/stdin {secret}")
+        run("bash", "-ec", f"""
+            (umask 077 && openssl rand -hex 32 > files-secret.new)
+            {sudo}install -o {SYNC_UID} -g {SYNC_UID} -m 0400 files-secret.new {secret}
+            rm files-secret.new
+        """, cwd=work)
 
     new_secret()
     run(*proxy, "-f", str(PROXY / "compose.files.yml"), "up", "-d", "--wait", env=proxy_env)
