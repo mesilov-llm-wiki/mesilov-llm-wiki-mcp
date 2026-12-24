@@ -305,7 +305,7 @@ class DocumentAnswerTest(unittest.TestCase):
     """Links to documents in a recorded answer."""
 
     PATH = check_image_answers.CONTRACT
-    RIGHT = check_image_answers.FILES_URL + "/files/0123456789abcdef0123456789abcdef/" + quote(PATH)
+    RIGHT = check_image_answers.FILES_URL + "/files/0123456789abcdef0123456789abcdef/" + PATH.replace(" ", "%20")
 
     def check(self, answer):
         page = f"- {self.PATH} (binary) — Markdown — Download: [Договор подряда.docx]({self.RIGHT})\n"
@@ -319,6 +319,11 @@ class DocumentAnswerTest(unittest.TestCase):
             f"[Договор подряда.docx]({self.RIGHT})": (["exact"], False),
             f"Файл: {self.RIGHT}": (["exact"], False),
             f"[a]({self.RIGHT.replace('abcdef0', 'abcdfe0')})": (["changed"], True),
+            # Letters turned into codes: the same address.
+            f"[a]({quote(self.RIGHT, safe=':/%')})": (["encoded"], False),
+            # What glm-5.3-flash did to percent codes: a lost space and a repeated syllable.
+            f"[a]({self.RIGHT.replace('%20', '')})": (["changed"], True),
+            f"[a]({quote(self.RIGHT.replace('Дого', 'Догого'), safe=':/%')})": (["changed"], True),
             "[Договор](<../../raw/2026-12-24-contracts/Договор подряда.docx>)": (["relative"], True),
             f"[Договор]({git})": (["repository"], True),
             f"[Договор]({git}) [скачать]({self.RIGHT})": (["exact", "repository"], False),
@@ -331,6 +336,7 @@ class DocumentAnswerTest(unittest.TestCase):
     def test_only_the_same_file_is_good(self):
         right = {"address": self.RIGHT, "kind": "exact", "status": 200, "type": "application/pdf", "same": True}
         self.assertTrue(check_image_answers.good(right))
+        self.assertTrue(check_image_answers.good({**right, "kind": "encoded"}))
         for change in [{"kind": "relative"}, {"status": 404}, {"same": False}]:
             self.assertFalse(check_image_answers.good({**right, **change}))
         self.assertEqual(check_image_answers.wiki_path(self.RIGHT), self.PATH)

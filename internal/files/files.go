@@ -14,6 +14,8 @@ import (
 	"path"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/mesilov-llm-wiki/mesilov-llm-wiki-mcp/internal/corpus"
 )
@@ -34,6 +36,25 @@ func EscapePath(path string) string {
 		parts[i] = url.PathEscape(part)
 	}
 	return strings.Join(parts, "/")
+}
+
+// ReadablePath encodes a wiki path for an address that a model copies into its
+// answer. Letters and digits of any alphabet stay as they are: models lose and
+// repeat characters in long runs of percent codes. Everything else is encoded
+// as in EscapePath, including combining marks, which a model may compose.
+func ReadablePath(path string) string {
+	var b strings.Builder
+	for len(path) > 0 {
+		r, size := utf8.DecodeRuneInString(path)
+		char := path[:size]
+		path = path[size:]
+		if r == '/' || size > 1 && r != utf8.RuneError && (unicode.IsLetter(r) || unicode.IsDigit(r)) {
+			b.WriteString(char)
+		} else {
+			b.WriteString(url.PathEscape(char))
+		}
+	}
+	return b.String()
 }
 
 // Server serves wiki images and documents to browsers. The signature in the
@@ -62,7 +83,7 @@ func (s *Server) sign(purpose, path string) string {
 
 // ImageURL returns the address of an image by its normalized path.
 func (s *Server) ImageURL(path string) string {
-	return s.url + prefix + s.sign(image, path) + "/" + EscapePath(path)
+	return s.url + prefix + s.sign(image, path) + "/" + ReadablePath(path)
 }
 
 // DocumentURL returns the address of a document by its normalized path, or
@@ -76,7 +97,7 @@ func (s *Server) DocumentURL(w *corpus.Wiki, path string) string {
 		return ""
 	}
 	file.Close()
-	return s.url + prefix + s.sign(document, path) + "/" + EscapePath(path)
+	return s.url + prefix + s.sign(document, path) + "/" + ReadablePath(path)
 }
 
 // ServeHTTP answers every refusal alike, so that it does not tell a wrong

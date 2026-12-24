@@ -40,6 +40,10 @@ func TestDownloadLinks(t *testing.T) {
 		}
 		return url
 	}
+	// A model copies this address: letters instead of percent codes.
+	if got := address(contract); !strings.HasSuffix(got, "/raw/x/Договор%20%5B1%5D%20%282%29.docx") {
+		t.Error(got)
+	}
 	brief := "Download: [brief.xlsx](" + address("raw/x/brief.xlsx") + ")"
 	docx := `Download: [Договор \[1\] (2).docx](` + address(contract) + ")"
 	pdf := "Download: [plain.pdf](" + address("raw/x/plain.pdf") + ")"

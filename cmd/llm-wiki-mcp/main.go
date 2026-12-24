@@ -39,7 +39,7 @@ func run() error {
 	defer index.Close()
 	opts := server.Options{Root: cfg.Root, Name: cfg.Name, Description: cfg.Description, BaseURL: cfg.BaseURL, Logs: os.Stderr, Searcher: index}
 	if cfg.RawURL != "" {
-		opts.ImageURL = func(path string) string { return cfg.RawURL + files.EscapePath(path) }
+		opts.ImageURL = func(path string) string { return cfg.RawURL + files.ReadablePath(path) }
 	}
 	var fileServer *files.Server
 	if cfg.FilesURL != "" {

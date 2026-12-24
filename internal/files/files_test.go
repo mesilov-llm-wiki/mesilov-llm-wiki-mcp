@@ -5,6 +5,7 @@ import (
 	"mime"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -24,7 +25,7 @@ func TestSignature(t *testing.T) {
 	if got := s.ImageURL("raw/a.png"); got != "https://wiki.example:8444/hr/files/5406b27d2fe5643a73a0aebfd487dbd0/raw/a.png" {
 		t.Error(got)
 	}
-	if got := s.ImageURL("raw/Рост/a b.png"); got != "https://wiki.example:8444/hr/files/ceade13acdfa72017031d2f76feee8c9/raw/%D0%A0%D0%BE%D1%81%D1%82/a%20b.png" {
+	if got := s.ImageURL("raw/Рост/a b.png"); got != "https://wiki.example:8444/hr/files/ceade13acdfa72017031d2f76feee8c9/raw/Рост/a%20b.png" {
 		t.Error(got)
 	}
 	one := s.sign(image, "raw/a.png")
@@ -34,6 +35,65 @@ func TestSignature(t *testing.T) {
 	} {
 		if one == other {
 			t.Error("the signature ignores the", name)
+		}
+	}
+}
+
+// Models distort long runs of percent codes, so letters stay readable in the
+// addresses they copy.
+func TestReadablePath(t *testing.T) {
+	for path, want := range map[string]string{
+		"raw/x/Договор подряда.docx": "raw/x/Договор%20подряда.docx",
+		"raw/ёЁйЙ/Größe 合同 ٣.pdf":    "raw/ёЁйЙ/Größe%20合同%20٣.pdf",
+		"raw/план (1) 50%#?.png":     "raw/план%20%281%29%2050%25%23%3F.png",
+		"raw/«Акт» №5 — [2].pdf":     "raw/%C2%ABАкт%C2%BB%20%E2%84%965%20%E2%80%94%20%5B2%5D.pdf",
+		"raw/и\u0306.pdf":            "raw/и%CC%86.pdf", // A model may turn the pair into one letter.
+		"raw/\u00a0\u200b\u202e.pdf": "raw/%C2%A0%E2%80%8B%E2%80%AE.pdf",
+		"raw/\xd0\ufffd.pdf":         "raw/%D0%EF%BF%BD.pdf",
+		"raw/a b.png":                "raw/a%20b.png",
+	} {
+		got := ReadablePath(path)
+		if got != want {
+			t.Errorf("%q: %q, expected %q", path, got, want)
+		}
+		if back, err := url.PathUnescape(got); err != nil || back != path {
+			t.Errorf("%q does not lead back to %q: %q %v", got, path, back, err)
+		}
+	}
+	const long = "raw/2026-12-24-contracts/Договор подряда.docx"
+	if got := New("", "/", nil).ImageURL(long); strings.Contains(got, "%D0") || strings.Contains(got, "%D1") {
+		t.Error("percent codes instead of letters:", got)
+	}
+}
+
+// Browsers encode the letters, other clients may send them as they are.
+func TestBothFormsOfAddress(t *testing.T) {
+	dir := testwiki.Copy(t)
+	const picture, contract = "raw/Рост/план 1.png", "raw/Рост/Договор подряда.docx"
+	testwiki.Write(t, dir, picture, testwiki.PNG)
+	testwiki.Write(t, dir, contract, testwiki.Zip)
+	w, err := corpus.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	s := New(dir, "/", []byte(secret))
+	s.DocumentLimit = 1000
+	for path, address := range map[string]string{picture: s.ImageURL(picture), contract: s.DocumentURL(w, contract)} {
+		encoded := strings.Replace(address, ReadablePath(path), EscapePath(path), 1)
+		if encoded == address {
+			t.Fatal(address)
+		}
+		for _, target := range []string{address, encoded} {
+			if r := get(s, "GET", target); r.StatusCode != 200 {
+				t.Error(target, r.StatusCode)
+			}
+		}
+		// A distorted name must not open the file, nor any other one.
+		for _, target := range []string{strings.Replace(address, "%20", "", 1), strings.Replace(address, "Рост", "Роост", 1)} {
+			if r := get(s, "GET", target); r.StatusCode != 404 {
+				t.Error(target, r.StatusCode)
+			}
 		}
 	}
 }

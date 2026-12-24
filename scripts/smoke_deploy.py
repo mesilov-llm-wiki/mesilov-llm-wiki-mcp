@@ -79,6 +79,11 @@ def text(response):
     return "\n".join(block.get("text", "") for block in result["content"])
 
 
+def readable(path):
+    """The path in a file address: letters stay as they are, a model would distort their codes."""
+    return "".join(c if ord(c) > 127 and c.isalpha() else quote(c) for c in path)
+
+
 def add_image(clone, data=b"smoke"):
     """Put an image into the wiki and show it in the article."""
     image = clone / IMAGE
@@ -101,9 +106,9 @@ def document_path(base, origin):
     """Path of the document on the file port, as wiki_read gives it."""
     page = text(call(base, "wiki_read", {"path": ARTICLE}))
     slug, name = base.rsplit("/", 1)[1], re.escape(r"Договор \[1\].docx")
-    found = re.search(rf"Download: \[{name}\]\({re.escape(origin)}(/{slug}/files/[0-9a-f]{{32}}/{re.escape(quote(DOCUMENT))})\)", page)
+    found = re.search(rf"Download: \[{name}\]\({re.escape(origin)}(/{slug}/files/[0-9a-f]{{32}}/{re.escape(readable(DOCUMENT))})\)", page)
     assert found, page[-900:]
-    return found[1]
+    return quote(found[1], safe="/%")  # As a browser sends it.
 
 
 def download(url, headers=None, context=None):
@@ -116,9 +121,9 @@ def image_path(base, origin):
     """Path of the image on the file port, as wiki_read gives it."""
     page = text(call(base, "wiki_read", {"path": ARTICLE}))
     slug = base.rsplit("/", 1)[1]
-    found = re.search(rf"!\[Рост\]\({re.escape(origin)}(/{slug}/files/[0-9a-f]{{32}}/{re.escape(quote(IMAGE))})\)", page)
+    found = re.search(rf"!\[Рост\]\({re.escape(origin)}(/{slug}/files/[0-9a-f]{{32}}/{re.escape(readable(IMAGE))})\)", page)
     assert found, page[-500:]
-    return found[1]
+    return quote(found[1], safe="/%")
 
 
 def fetch(url, headers=None, context=None, method="GET"):
@@ -303,7 +308,7 @@ def check_files(compose, env, base, proxy, proxy_env, work, image, document):
     # The document is larger than 1 MB. The limit does not concern images.
     run(*compose, "up", "-d", "--wait", env=dict(env, WIKI_DOCUMENTS_MAX_MB="1"))
     page = text(call(base, "wiki_read", {"path": ARTICLE}))
-    assert "Download: [report.xlsx]" in page and quote(DOCUMENT) not in page, page[-900:]
+    assert "Download: [report.xlsx]" in page and readable(DOCUMENT) not in page, page[-900:]
     assert fetch(files + old_document)[0] == 404
     # Turning documents off closes the links already given, images stay.
     run(*compose, "up", "-d", "--wait", env=dict(env, WIKI_SERVE_DOCUMENTS="false"))

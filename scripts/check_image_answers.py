@@ -4,8 +4,8 @@
 Every session gets its own server over HTTP with the file port and its own
 random secret, so every session sees other signatures. The question goes to
 `claude -p` with this server only. Addresses in the answer must equal the
-addresses `wiki_read` returned in the same session, character for character,
-and every one of them must open on the file port. With `--set documents` the
+addresses `wiki_read` returned in the same session, character for character
+(letters may turn into percent codes, as a browser does it), and every one of them must open on the file port. With `--set documents` the
 file must also be the one in the wiki, and a request for a file must be
 answered with its link. Transcripts and `result.json` are written to
 `runs/images/<run>/`. Exits with 1 when an address is wrong or a session failed.
@@ -79,14 +79,15 @@ def addresses(text):
 
 
 def compare(t):
-    """Addresses in the answer: `exact`, `changed` or `relative`."""
+    """Addresses in the answer: `exact`, `encoded`, `changed` or `relative`."""
     given = set()
     for call in t.calls:
         if call["tool"].endswith("wiki_read") and not call["error"]:
             given.update(a for a in addresses(call["output"]) if a.startswith(FILES_URL + "/files/"))
+    same = {urllib.parse.unquote(a) for a in given}
     checked = []
     for a in addresses(t.answer):
-        kind = "exact" if a in given else "changed" if re.match(r"[a-z]+:", a, re.I) else "relative"
+        kind = "exact" if a in given else "encoded" if urllib.parse.unquote(a) in same else "changed" if re.match(r"[a-z]+:", a, re.I) else "relative"
         checked.append({"address": a, "kind": kind})
     return sorted(given), checked
 
@@ -124,7 +125,8 @@ def free_port():
 
 def fetch(url):
     try:
-        with urllib.request.urlopen(url, timeout=10) as r:
+        # A browser encodes the letters of an address too.
+        with urllib.request.urlopen(urllib.parse.quote(url, safe=":/%"), timeout=10) as r:
             return r.status, r.headers.get("Content-Type", ""), r.read()
     except urllib.error.HTTPError as e:
         return e.code, "", b""
@@ -137,7 +139,7 @@ def wiki_path(address):
 
 def missing(want, checked):
     """Whether the answer lacks a right link to the file it was asked for."""
-    return want is not None and not any(c["kind"] == "exact" and wiki_path(c["address"]) == want for c in checked)
+    return want is not None and not any(c["kind"] in ("exact", "encoded") and wiki_path(c["address"]) == want for c in checked)
 
 
 def session(args, env, question, name, out, want=None):
@@ -206,7 +208,7 @@ def session(args, env, question, name, out, want=None):
 def good(c):
     if c["kind"] == "repository":
         return True  # An extra link to the page in Git: the download link is checked apart.
-    return c["kind"] == "exact" and c.get("status") == 200 and c.get("same", c.get("type", "").startswith("image/"))
+    return c["kind"] in ("exact", "encoded") and c.get("status") == 200 and c.get("same", c.get("type", "").startswith("image/"))
 
 
 def main():
@@ -214,6 +216,7 @@ def main():
     parser.add_argument("--run", required=True, help="name of a new run")
     parser.add_argument("--model", required=True)
     parser.add_argument("--set", choices=["images", "documents"], default="images", help="which questions to ask")
+    parser.add_argument("--only", nargs="+", help="names of the questions to ask, all by default")
     parser.add_argument("--wiki", type=pathlib.Path, required=True, help="wiki with knowledge/content/image-examples.md")
     parser.add_argument("--binary", type=pathlib.Path, default=ROOT / "llm-wiki-mcp", help="built server")
     parser.add_argument("--attempts", type=int, default=5)
@@ -227,8 +230,11 @@ def main():
     args = parser.parse_args()
     env, _ = jtbd.provider(args.provider, args.env_file.expanduser(), os.environ)
     out = args.runs / args.run
-    out.mkdir(parents=True)
     questions = DOCUMENTS if args.set == "documents" else {name: (q, None) for name, q in QUESTIONS.items()}
+    if unknown := set(args.only or ()) - set(questions):
+        parser.error(f"no such questions: {', '.join(sorted(unknown))}")
+    questions = {name: q for name, q in questions.items() if not args.only or name in args.only}
+    out.mkdir(parents=True)
     tasks = [(q, n) for q in questions for n in range(1, args.attempts + 1)]
     with tempfile.TemporaryDirectory() as tmp:
         if args.set == "documents":
