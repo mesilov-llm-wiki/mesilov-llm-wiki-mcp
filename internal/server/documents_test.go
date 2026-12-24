@@ -102,7 +102,7 @@ func TestDownloadLinks(t *testing.T) {
 func TestDocumentInstructions(t *testing.T) {
 	dir := testwiki.Copy(t)
 	for _, rule := range []string{"copy that link into the final answer unchanged", "does not replace the Download link",
-		"never build the address yourself", "cannot see the content", "only what the wiki pages say"} {
+		"read that path with wiki_read", "link marked (missing)", "never build the address yourself", "cannot see the content", "only what the wiki pages say"} {
 		if !strings.Contains(documentInstructions, rule) {
 			t.Errorf("document instructions lack %q", rule)
 		}

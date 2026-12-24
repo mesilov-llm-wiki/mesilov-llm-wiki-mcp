@@ -128,10 +128,15 @@ UTF-8 (кроме символа, разрезанного на границе),
 
 Новый файл `documents.md` после `images.md`:
 
+Первый прогон на моделях показал, что без указания прочитать путь файла
+модель находит документ поиском, но отвечает, что дать его не может, или
+копирует битую ссылку со страницы (4 сессии из 30). Поэтому памятка говорит,
+где взять ссылку, и о битых ссылках.
+
 ```text
 ## Giving files to the user
 
-Some files, such as PDF and Office documents, come with a Download link: `[name](address)`. When the user needs the file itself, such as a template, a form or a report, copy that link into the final answer unchanged. A URL line leads to the repository, which the user may not be able to open, so it does not replace the Download link. If a file has no Download link, say that you cannot provide it and give its path; never build the address yourself. You cannot see the content of such a file: say only what the wiki pages say about it.
+Some files, such as PDF and Office documents, come with a Download link: `[name](address)`. If you know only the path of such a file, for example from a search result, read that path with wiki_read: the Download link is in its result. When the user needs the file itself, such as a template, a form or a report, copy that link into the final answer unchanged. A URL line leads to the repository, which the user may not be able to open, so it does not replace the Download link. Do not give the user a link marked (missing) or a relative link from a page: search for the file by its name and read the path you find. Only if reading the file itself gives no Download link, say that you cannot provide it and give its path; never build the address yourself. You cannot see the content of such a file: say only what the wiki pages say about it.
 ```
 
 ### Проверка на моделях
