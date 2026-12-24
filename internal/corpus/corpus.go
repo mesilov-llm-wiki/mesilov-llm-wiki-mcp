@@ -8,6 +8,7 @@ import (
 	"io"
 	"io/fs"
 	"mime"
+	"net/http"
 	"os"
 	"path"
 	"path/filepath"
@@ -25,6 +26,8 @@ const (
 	Directory = "directory"
 	ScanLimit = 2 << 20
 )
+
+var imageTypes = []string{"image/jpeg", "image/png", "image/webp", "image/gif"}
 
 var ErrNotFound = errors.New("not found")
 
@@ -177,6 +180,35 @@ func (w *Wiki) read(p string, limit int64) (File, error) {
 		}
 	}
 	return f, nil
+}
+
+// OpenImage opens a visible JPEG, PNG, WebP or GIF file for streaming and
+// returns its type. The content decides, not the extension. SVG is not an
+// image here: it can carry a script.
+func (w *Wiki) OpenImage(p string) (*os.File, string, error) {
+	n, err := Normalize(p)
+	if err != nil {
+		return nil, "", err
+	}
+	info, err := w.stat(n)
+	if err != nil || info.IsDir() {
+		return nil, "", ErrNotFound
+	}
+	fd, err := w.root.Open(filepath.FromSlash(n))
+	if err != nil {
+		return nil, "", ErrNotFound
+	}
+	// The checked file must be the opened one: a link could have replaced it.
+	if got, err := fd.Stat(); err == nil && os.SameFile(info, got) {
+		head := make([]byte, 512)
+		size, _ := io.ReadFull(fd, head)
+		kind := http.DetectContentType(head[:size])
+		if _, err := fd.Seek(0, io.SeekStart); err == nil && slices.Contains(imageTypes, kind) {
+			return fd, kind, nil
+		}
+	}
+	fd.Close()
+	return nil, "", ErrNotFound
 }
 
 func (w *Wiki) entries(dir string) ([]string, error) {

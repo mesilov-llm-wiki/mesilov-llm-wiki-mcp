@@ -2,6 +2,7 @@ package corpus
 
 import (
 	"github.com/mesilov-llm-wiki/mesilov-llm-wiki-mcp/internal/testwiki"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -183,6 +184,48 @@ func TestRequiresRealIndexAndKnowledge(t *testing.T) {
 		}
 		if _, err := Open(dir); err == nil {
 			t.Fatal(name)
+		}
+	}
+}
+
+func TestOpenImage(t *testing.T) {
+	dir := testwiki.Copy(t)
+	outside := t.TempDir()
+	testwiki.Write(t, outside, "a.png", testwiki.PNG)
+	for name, body := range map[string]string{
+		"raw/a.png": testwiki.PNG, "raw/b.png": testwiki.JPEG, "raw/c": testwiki.GIF, "raw/Рост/план 1.webp": testwiki.WebP,
+		"raw/svg.png": testwiki.SVG, "raw/pdf.png": "%PDF-1.7\n\x00", "raw/html.png": "<html><script>", "raw/empty.png": "",
+		"raw/.hidden.png": testwiki.PNG, "bin/a.png": testwiki.PNG, "logo.png": testwiki.PNG,
+	} {
+		testwiki.Write(t, dir, name, body)
+	}
+	for link, target := range map[string]string{"raw/inside.png": "a.png", "raw/outside.png": outside + "/a.png", "raw/dir": outside} {
+		if err := os.Symlink(target, filepath.Join(dir, link)); err != nil {
+			t.Skip(err)
+		}
+	}
+	w, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	for name, want := range map[string]string{"/raw/a.png": "image/png", "raw/b.png": "image/jpeg", "raw/c": "image/gif", "raw/Рост/план 1.webp": "image/webp"} {
+		f, kind, err := w.OpenImage(name)
+		if err != nil || kind != want {
+			t.Error(name, kind, err)
+			continue
+		}
+		body, _ := io.ReadAll(f)
+		f.Close()
+		disk, _ := os.ReadFile(filepath.Join(dir, name))
+		if string(body) != string(disk) {
+			t.Errorf("%s: %q", name, body)
+		}
+	}
+	for _, name := range []string{"raw/svg.png", "raw/pdf.png", "raw/html.png", "raw/empty.png", "raw/.hidden.png", "bin/a.png", "logo.png",
+		"raw/inside.png", "raw/outside.png", "raw/dir/a.png", "raw", "", "raw/missing.png", "raw/../raw/a.png", testwiki.Article} {
+		if f, _, err := w.OpenImage(name); err != ErrNotFound || f != nil {
+			t.Error(name, err)
 		}
 	}
 }

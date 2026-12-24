@@ -46,3 +46,12 @@ func Write(t testing.TB, root, name, body string) {
 		t.Fatal(err)
 	}
 }
+
+// Image headers are enough to detect the type.
+const (
+	PNG  = "\x89PNG\r\n\x1a\n\x00png"
+	JPEG = "\xff\xd8\xff\xe0\x00jpeg"
+	GIF  = "GIF89a\x00\x00gif"
+	WebP = "RIFF\x00\x00\x00\x00WEBPVP8 webp"
+	SVG  = `<svg xmlns="http://www.w3.org/2000/svg"><script/></svg>`
+)

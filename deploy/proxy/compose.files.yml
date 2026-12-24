@@ -1,0 +1,6 @@
+# Порт, на котором браузеры сотрудников открывают картинки из ответов.
+# Подключается через COMPOSE_FILE в .env. Описание: docs/deploy.md.
+services:
+  proxy:
+    ports:
+      - "${PROXY_FILES_PUBLISH:-127.0.0.1}:${PROXY_FILES_PORT:-8444}:8082"

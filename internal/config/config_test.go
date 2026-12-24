@@ -73,6 +73,117 @@ func TestBaseURL(t *testing.T) {
 	}
 }
 
+func TestRawURL(t *testing.T) {
+	dir := testwiki.Copy(t)
+	value := ""
+	get := func(k string) string { return map[string]string{"WIKI_ROOT": dir, "WIKI_RAW_URL": value}[k] }
+	for in, want := range map[string]string{
+		"":                               "",
+		"https://raw.example/t/w/main":   "https://raw.example/t/w/main/",
+		"https://raw.example/t/w/main//": "https://raw.example/t/w/main/",
+	} {
+		value = in
+		for _, transport := range []string{"http", "stdio"} {
+			if cfg, err := Parse([]string{"--transport", transport}, get); err != nil || cfg.RawURL != want {
+				t.Errorf("%q: %q, %v", in, cfg.RawURL, err)
+			}
+		}
+	}
+	for _, in := range []string{"http://raw.example/wiki", "raw.example/wiki", "file:///wiki", "https://host/wiki?ref=main", "https://host/wiki#main", "https://user:secret@host/wiki"} {
+		value = in
+		_, err := Parse(nil, get)
+		if err == nil || !strings.Contains(err.Error(), "--raw-url") || !strings.Contains(err.Error(), "WIKI_RAW_URL") || strings.Contains(err.Error(), "secret") {
+			t.Errorf("%q: %v", in, err)
+		}
+	}
+	if cfg, err := Parse([]string{"--raw-url", "https://b.example"}, get); err != nil || cfg.RawURL != "https://b.example/" {
+		t.Error(cfg.RawURL, err)
+	}
+}
+
+func TestFiles(t *testing.T) {
+	dir := testwiki.Copy(t)
+	secret := filepath.Join(t.TempDir(), "secret")
+	full := map[string]string{"WIKI_ROOT": dir, "WIKI_FILES_URL": "https://wiki.example:8444/hr", "WIKI_FILES_SECRET_FILE": secret, "WIKI_FILES_ADDR": ":9"}
+	parse := func(change map[string]string, args ...string) (Config, error) {
+		return Parse(args, func(k string) string {
+			if v, ok := change[k]; ok {
+				return v
+			}
+			return full[k]
+		})
+	}
+	cfg, err := parse(nil)
+	if err != nil || cfg.FilesURL != "https://wiki.example:8444/hr/" || cfg.FilesAddr != ":9" || cfg.FilesSecretFile != secret {
+		t.Fatal(cfg, err)
+	}
+	cfg, err = parse(map[string]string{"WIKI_FILES_ADDR": ""}, "--files-url", "https://b.example/", "--files-secret-file", "other")
+	if err != nil || cfg.FilesURL != "https://b.example/" || cfg.FilesAddr != "127.0.0.1:8082" || cfg.FilesSecretFile != "other" {
+		t.Fatal(cfg, err)
+	}
+	off := map[string]string{"WIKI_FILES_URL": "", "WIKI_FILES_SECRET_FILE": "", "WIKI_FILES_ADDR": ""}
+	if cfg, err = parse(off); err != nil || cfg.FilesURL+cfg.FilesAddr != "" {
+		t.Fatal(cfg, err)
+	}
+	for _, tc := range []struct {
+		change map[string]string
+		args   []string
+		parts  string
+	}{
+		{map[string]string{"WIKI_FILES_SECRET_FILE": ""}, nil, "--files-secret-file WIKI_FILES_SECRET_FILE"},
+		{map[string]string{"WIKI_FILES_URL": ""}, nil, "--files-url WIKI_FILES_URL"},
+		{off, []string{"--files-url", "https://b.example"}, "--files-secret-file WIKI_FILES_SECRET_FILE"},
+		{off, []string{"--files-secret-file", secret}, "--files-url WIKI_FILES_URL"},
+		{off, []string{"--files-addr", ":9"}, "--files-url WIKI_FILES_URL"},
+		{map[string]string{"WIKI_RAW_URL": "https://raw.example"}, nil, "--raw-url WIKI_RAW_URL --files-url WIKI_FILES_URL"},
+		{nil, []string{"--transport", "stdio"}, "--files-url http"},
+		{map[string]string{"WIKI_FILES_URL": "http://wiki.example"}, nil, "--files-url WIKI_FILES_URL https"},
+		{map[string]string{"WIKI_FILES_URL": "wiki.example/hr"}, nil, "WIKI_FILES_URL"},
+		{map[string]string{"WIKI_FILES_URL": "https://host/hr?x=1"}, nil, "WIKI_FILES_URL"},
+		{map[string]string{"WIKI_FILES_URL": "https://user:hidden@host/hr"}, nil, "WIKI_FILES_URL"},
+	} {
+		_, err := parse(tc.change, tc.args...)
+		if err == nil || strings.Contains(err.Error(), "hidden") {
+			t.Errorf("%v: %v", tc, err)
+			continue
+		}
+		for _, part := range strings.Fields(tc.parts) {
+			if !strings.Contains(err.Error(), part) {
+				t.Errorf("%v: %v", tc, err)
+			}
+		}
+	}
+	if _, err := parse(map[string]string{"WIKI_FILES_SECRET_FILE": ""}, "--healthcheck"); err != nil {
+		t.Error("the probe checks file settings:", err)
+	}
+}
+
+func TestFilesSecret(t *testing.T) {
+	dir, dst := testwiki.Copy(t), t.TempDir()
+	const value = "0123456789abcdef0123456789abcdef"
+	write := func(name, body string) string {
+		if err := os.WriteFile(name, []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+		return name
+	}
+	for _, body := range []string{value, value + "\n", " " + value + "\r\n"} {
+		if got, err := (Config{Root: dir, FilesSecretFile: write(dst+"/ok", body)}).FilesSecret(); err != nil || string(got) != value {
+			t.Errorf("%q: %q, %v", body, got, err)
+		}
+	}
+	if err := os.Symlink(dir, dst+"/link"); err != nil {
+		t.Skip(err)
+	}
+	for _, name := range []string{write(dst+"/empty", ""), write(dst+"/short", value[:31]+"\n"), write(dir+"/raw/secret", value),
+		dst + "/link/raw/secret", dst + "/missing", dst} {
+		_, err := (Config{Root: dir, FilesSecretFile: name}).FilesSecret()
+		if err == nil || !strings.Contains(err.Error(), "--files-secret-file") || !strings.Contains(err.Error(), "WIKI_FILES_SECRET_FILE") || strings.Contains(err.Error(), value[:31]) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
 func TestParseHealthCheck(t *testing.T) {
 	env := map[string]string{"WIKI_REPORT_GAPS": "bad"}
 	get := func(k string) string { return env[k] }

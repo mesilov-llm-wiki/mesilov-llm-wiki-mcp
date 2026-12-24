@@ -1,4 +1,4 @@
-"""Check deploy/proxy: several wikis behind one port, one token and TLS.
+"""Check deploy/proxy: several wikis behind one port, one token, TLS and the file port.
 
 Usage: python3 scripts/smoke_proxy.py <mcp-image>
 
@@ -18,7 +18,8 @@ import uuid
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-from smoke_deploy import AUTH, PROXY, ROOT, WIKI, git, give_to_sync_user, proxy_kit, run
+from smoke_deploy import (AUTH, IMAGE, PROXY, ROOT, WIKI, add_image, fetch, git, give_to_sync_user,
+                          image_path, proxy_kit, run)
 
 SERVER_NAME = "wiki.example.internal"
 
@@ -46,40 +47,49 @@ def bare_wiki(work, name):
     shutil.copytree(ROOT / "testdata/wiki", clone)
     index = clone / "index.md"
     index.write_text(index.read_text() + f"\nmarker-{name}\n")
+    # Unlike in the other wikis, and long enough to break off a download.
+    picture = add_image(clone, os.urandom(32 << 20) if name.startswith("hr-") else name.encode())
     git(clone, "init", "-q", "-b", "main")
     git(clone, "add", "-A")
     git(clone, "commit", "-q", "-m", "wiki")
     git(clone, "push", "-q", str(bare), "main")
     run("chmod", "-R", "a+rX", str(bare))
-    return bare
+    return bare, picture
 
 
 class Wiki:
     """One wiki in its own directory, as docs/deploy.md tells to install it."""
 
-    def __init__(self, work, image, network, name, slug=None):
+    def __init__(self, work, image, proxy_env, name, slug=None):
         self.slug = slug or f"{name}-{uuid.uuid4().hex[:8]}"
         self.dir = work / f"{name}-{uuid.uuid4().hex[:8]}"
         self.dir.mkdir()
         for path in WIKI.glob("compose*.yml"):
             shutil.copy(path, self.dir)
+        secret = self.dir / "secrets/files-secret"
+        secret.parent.mkdir()
+        secret.write_text(uuid.uuid4().hex + "\n")
+        give_to_sync_user(secret)
+        self.origin = f"https://{SERVER_NAME}:{proxy_env['PROXY_FILES_PORT']}"
+        bare, self.picture = bare_wiki(work, self.dir.name)
         (self.dir / "override.yml").write_text(f"""
 services:
   git-sync:
     environment:
       GITSYNC_GIT_CONFIG: "safe.directory:*"
     volumes:
-      - {bare_wiki(work, self.dir.name)}:/repo:ro
+      - {bare}:/repo:ro
 """)
         repository, tag = image.rsplit(":", 1)
         (self.dir / ".env").write_text(f"""
-COMPOSE_FILE=compose.yml:compose.gaps.yml:override.yml
+COMPOSE_FILE=compose.yml:compose.gaps.yml:compose.files.yml:override.yml
 WIKI_SLUG={self.slug}
 WIKI_REPO=file:///repo
 WIKI_REF=main
 MCP_IMAGE={repository}
 MCP_VERSION={tag}
-PROXY_NETWORK={network}
+PROXY_NETWORK={proxy_env["PROXY_NETWORK"]}
+WIKI_FILES_ORIGIN={self.origin}
 """)
         self.env = {k: v for k, v in os.environ.items()
                     if not k.startswith(("WIKI_", "MCP_", "COMPOSE_", "PROXY_"))}
@@ -123,13 +133,52 @@ def check_no_token(proxy, env):
         assert result.returncode and "PROXY_TOKEN" in result.stderr, result
 
 
+def check_files(base, files, hr, sales):
+    """The file port gives images by signature only. Returns the path of the image of hr."""
+    paths = {wiki: image_path(f"{base}/{wiki.slug}", wiki.origin) for wiki in (hr, sales)}
+    for wiki, path in paths.items():
+        assert fetch(files + path) == (200, "image/png", wiki.picture), path
+    signed = paths[hr]
+    assert fetch(files + signed, method="HEAD") == (200, "image/png", b"")
+    signature = signed.split("/")[3]
+    # Every wiki has its own secret, so a signature opens nothing in another one.
+    for path in [paths[sales].replace(sales.slug, hr.slug), signed.replace(signature, "0" * 32),
+                 signed.replace(signature, signature.upper()), signed.replace(signature, signature[:-1]),
+                 "/", f"/{hr.slug}/mcp", f"/{hr.slug}/healthz", f"/{hr.slug}/files/../mcp",
+                 f"/{hr.slug}/files/{signature}/../../healthz", f"/{hr.slug}/files/{signature}/%2e%2e/%2e%2e/healthz"]:
+        for headers in [{}, AUTH]:
+            assert fetch(files + path, headers)[0] == 404, (path, headers)
+    assert fetch(files + signed, method="POST")[0] == 404
+    assert status(base + signed, {}) == 401
+    assert status(base + signed) == 404
+    return signed
+
+
+def check_files_log(proxy, env, files, signed, hr, context):
+    """TLS on the file port, and no signature in the log when something fails."""
+    files = files.replace("http:", "https:")
+    assert fetch(files + signed, context=context) == (200, "image/png", hr.picture)
+    assert fetch(files.replace("https:", "http:") + signed)[0] == 400
+    with urlopen(files + signed, timeout=10, context=context) as response:
+        response.read(1000)
+    hr.compose("stop", "mcp")
+    assert fetch(files + signed, context=context)[0] == 502
+    want = ["aborting with incomplete response", f"/{hr.slug}/files/REDACTED"]
+    deadline = time.monotonic() + 20
+    while not all(line in (log := run(*proxy, "logs", "--no-color", "proxy", env=env)) for line in want):
+        assert time.monotonic() < deadline, log
+        time.sleep(0.5)
+    for secret in [signed.split("/")[3], Path(IMAGE).stem, signed.rsplit("/", 1)[1]]:
+        assert secret not in log, log
+
+
 def check(image, work):
     work.chmod(0o755)
     proxy, env, port = proxy_kit(work)
     base = f"http://127.0.0.1:{port}"
-    network = env["PROXY_NETWORK"]
-    hr, sales, late = (Wiki(work, image, network, name) for name in ("hr", "sales", "late"))
-    twin = Wiki(work, image, network, "twin", slug=hr.slug)
+    files = f"http://127.0.0.1:{env['PROXY_FILES_PORT']}"
+    hr, sales, late = (Wiki(work, image, env, name) for name in ("hr", "sales", "late"))
+    twin = Wiki(work, image, env, "twin", slug=hr.slug)
     wikis = [hr, sales, late, twin]
     try:
         check_no_token(proxy, env)
@@ -153,6 +202,20 @@ def check(image, work):
                 assert f"marker-{wiki.dir.name}" in answer, answer[:300]
 
         routed()
+
+        # The kit without compose.files.yml publishes the MCP port only.
+        try:
+            fetch(files)
+        except OSError:
+            pass
+        else:
+            raise AssertionError("the file port is open without compose.files.yml")
+        proxy += ["-f", str(PROXY / "compose.files.yml")]
+        run(*proxy, "up", "-d", "--wait", env=env)
+        address = run(*proxy, "port", "proxy", "8082", env=env)
+        assert address == f"127.0.0.1:{env['PROXY_FILES_PORT']}", address
+        routed()
+        signed = check_files(base, files, hr, sales)
 
         # A second wiki must not answer for a name that is already taken.
         try:
@@ -191,6 +254,7 @@ secrets:
         routed(context, secure)
         assert status(f"{secure}/{hr.slug}/healthz", {}, context) == 401
         assert status(f"{base}/{hr.slug}/healthz") == 400
+        check_files_log(proxy, env, files, signed, hr, context)
     except BaseException:
         print(run(*proxy, "logs", "--no-color", "--tail", "40", env=env), file=sys.stderr)
         raise
@@ -204,4 +268,4 @@ if __name__ == "__main__":
     started = time.monotonic()
     with tempfile.TemporaryDirectory() as tmp:
         check(sys.argv[1], Path(tmp).resolve())
-    print(f"Proxy token, routing, unique names, independent wikis and TLS OK in {time.monotonic() - started:.0f}s")
+    print(f"Proxy token, routing, unique names, independent wikis, TLS and the file port OK in {time.monotonic() - started:.0f}s")
