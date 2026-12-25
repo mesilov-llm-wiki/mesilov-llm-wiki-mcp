@@ -181,6 +181,8 @@ def check_files_log(proxy, env, files, signed, document, hr, context):
     while not all(line in (log := run(*proxy, "logs", "--no-color", "proxy", env=env)) for line in want):
         assert time.monotonic() < deadline, log
         time.sleep(0.5)
+    aborted = [line for line in log.splitlines() if want[0] in line]
+    assert all(f'"X-Forwarded-Prefix":["/{hr.slug}"]' in line for line in aborted), aborted
     for secret in [signed.split("/")[3], Path(IMAGE).stem, signed.rsplit("/", 1)[1],
                    document.split("/")[3], Path(DOCUMENT).stem, quote("Договор")]:
         assert secret not in log, log
