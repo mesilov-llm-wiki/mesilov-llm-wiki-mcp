@@ -157,9 +157,6 @@ func (s *service) read(c *call, in object) *mcp.CallToolResult {
 		if e != nil {
 			return c.fail("not_found", "File not found")
 		}
-		if batch && (!trust.Eligible(name) || f.Kind != corpus.Text) {
-			return c.fail("invalid_page", "Batch reads require wiki pages")
-		}
 		var body string
 		switch f.Kind {
 		case corpus.Directory:

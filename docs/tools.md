@@ -7,6 +7,7 @@
 | `wiki_read` | `{"path":"knowledge/analytics/results-review.md","offset":119,"limit":1}` | Сноска `[^report-template]` и путь к основанию |
 | `wiki_read` | `{"path":"raw/2026-11-30-smm-bible-6786b39/docs/templates/report.md","include_backlinks":true}` | Текст источника и статьи, которые на него ссылаются |
 | `wiki_read` | `{"paths":["knowledge/analytics/results-review.md","knowledge/operations/period-review-and-handover.md"]}` | Общая оценка в `structuredContent.okf_scan` и три блока в `content` |
+| `wiki_read` | `{"paths":["knowledge/analytics/results-review.md","raw/2026-11-30-smm-bible-6786b39/docs/templates/report.md"]}` | Статья вместе с источником. Оценка относится только к статье |
 | `report_gap` | `{"question":"Какие сроки согласования?","reason":"not_found"}` | Появляется только с `--report-gaps`, см. [operations.md](operations.md#журнал-пробелов) |
 
 Примеры путей относятся к вики Hexlet SMM Bible, см.
@@ -14,8 +15,12 @@
 
 ## Ограничения `wiki_read`
 
-Предел текста составляет 50 000 символов, в пакете он делится между
-уникальными страницами. Для продолжения используйте отдельный `path` и
+В `paths` можно передать до 10 путей любого вида: страницы, источники,
+документы, картинки и каталоги. Оценка считается только по страницам. Если
+хотя бы одного пути нет, ошибку получает весь запрос.
+
+Предел текста составляет 50 000 символов, в пакете он делится поровну между
+всеми уникальными путями. Для продолжения используйте отдельный `path` и
 указанный в результате `offset`. Для каталогов и вложений оценка равна
 `null`. Содержимое двоичных файлов сервер не выдаёт.
 
