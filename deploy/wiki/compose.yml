@@ -48,6 +48,8 @@ services:
       WIKI_BASE_URL: ${WIKI_WEB_URL:+${WIKI_WEB_URL}/${WIKI_REF:-HEAD}${WIKI_SUBDIR:-}/}
       # Картинки из публичного репозитория, та же ветка.
       WIKI_RAW_URL: ${WIKI_GIT_RAW_URL:+${WIKI_GIT_RAW_URL}/${WIKI_REF:-HEAD}${WIKI_SUBDIR:-}/}
+      # Модель видит сами картинки. Образ старше 0.5.0 настройку не знает.
+      WIKI_READ_IMAGES: ${WIKI_READ_IMAGES:-false}
     # В образе нет curl, /healthz опрашивает сам бинарник. Нужен образ 0.3.0
     # или новее.
     healthcheck:

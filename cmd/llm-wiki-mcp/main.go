@@ -37,7 +37,7 @@ func run() error {
 	}
 	index := &search.Index{}
 	defer index.Close()
-	opts := server.Options{Root: cfg.Root, Name: cfg.Name, Description: cfg.Description, BaseURL: cfg.BaseURL, Logs: os.Stderr, Searcher: index}
+	opts := server.Options{Root: cfg.Root, Name: cfg.Name, Description: cfg.Description, BaseURL: cfg.BaseURL, ReadImages: cfg.ReadImages, Logs: os.Stderr, Searcher: index}
 	if cfg.RawURL != "" {
 		opts.ImageURL = func(path string) string { return cfg.RawURL + files.ReadablePath(path) }
 	}

@@ -2,6 +2,8 @@ package server
 
 import (
 	"fmt"
+	"io"
+	"os"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -12,7 +14,12 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-const budget = 50000
+const (
+	budget = 50000
+	// imageLimit is 4 MB in base64: below the 5 MB that the strictest known
+	// model API takes.
+	imageLimit = 3 << 20
+)
 
 type window struct {
 	text, notice string
@@ -130,6 +137,19 @@ func (s *service) readText(c *call, f corpus.File, p *page.Page, x window, back 
 	}
 	return b.String(), nil
 }
+
+// openImage opens an image that the model may see, or returns nil. The caller
+// closes the file.
+func (s *service) openImage(w *corpus.Wiki, f corpus.File) (*os.File, string) {
+	if !s.ReadImages || f.Size > imageLimit {
+		return nil, ""
+	}
+	file, kind, err := w.OpenImage(f.Path)
+	if err != nil {
+		return nil, ""
+	}
+	return file, kind
+}
 func (s *service) read(c *call, in object) *mcp.CallToolResult {
 	many, batch := in["paths"].([]any)
 	if !batch {
@@ -148,6 +168,7 @@ func (s *service) read(c *call, in object) *mcp.CallToolResult {
 	}
 	var pages []*page.Page
 	var blocks []mcp.Content
+	var image *mcp.ImageContent
 	var served []string
 	for _, name := range names {
 		if name == "." {
@@ -167,6 +188,16 @@ func (s *service) read(c *call, in object) *mcp.CallToolResult {
 			link, note := s.download(c.w, f.Path), "Binary content is not served."
 			if link != "" {
 				note = "You cannot see its content, but the user can download the file."
+			}
+			if file, kind := s.openImage(c.w, f); file != nil {
+				f.MIME, note = kind, "To see the image, read it alone with path."
+				if !batch {
+					note = "The image is attached."
+					var data []byte
+					data, e = io.ReadAll(io.LimitReader(file, imageLimit))
+					image = &mcp.ImageContent{Data: data, MIMEType: kind}
+				}
+				file.Close()
 			}
 			body = fmt.Sprintf("%s (%s, %d bytes). %s", name, f.MIME, f.Size, note)
 			served = append(served, f.Path)
@@ -203,6 +234,9 @@ func (s *service) read(c *call, in object) *mcp.CallToolResult {
 	texts := make([]string, len(blocks))
 	for i, block := range blocks {
 		texts[i] = block.(*mcp.TextContent).Text
+	}
+	if image != nil {
+		blocks = append(blocks, image)
 	}
 	return &mcp.CallToolResult{Content: blocks, StructuredContent: object{"okf_scan": scan, "content": texts}}
 }

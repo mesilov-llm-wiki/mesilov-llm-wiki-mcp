@@ -37,6 +37,9 @@ var linkInstructions string
 //go:embed images.md
 var imageInstructions string
 
+//go:embed read-images.md
+var readImageInstructions string
+
 //go:embed documents.md
 var documentInstructions string
 
@@ -64,7 +67,9 @@ type Options struct {
 	// DocumentURL returns the address that downloads a wiki document, or
 	// nothing for any other file. nil leaves answers and instructions unchanged.
 	DocumentURL func(w *corpus.Wiki, path string) string
-	Logs, Gaps  io.Writer
+	// ReadImages adds the image itself when one image is read by path.
+	ReadImages bool
+	Logs, Gaps io.Writer
 	// Analytics receives one record per search or read, nil disables it.
 	Analytics io.Writer
 	// LogQueries adds the search text to analytics records.
@@ -105,6 +110,9 @@ func New(o Options) *mcp.Server {
 	}
 	if o.ImageURL != nil {
 		s.manual += "\n" + imageInstructions
+	}
+	if o.ReadImages {
+		s.manual += "\n" + readImageInstructions
 	}
 	if o.DocumentURL != nil {
 		s.manual += "\n" + documentInstructions

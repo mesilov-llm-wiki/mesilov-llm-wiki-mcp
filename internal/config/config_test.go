@@ -415,3 +415,30 @@ func TestDocuments(t *testing.T) {
 		t.Error("the probe checks document settings:", err)
 	}
 }
+
+func TestReadImages(t *testing.T) {
+	dir := testwiki.Copy(t)
+	for _, tc := range []struct {
+		value string
+		args  []string
+		on    bool
+	}{
+		{"", nil, false},
+		{"false", nil, false},
+		{"true", nil, true},
+		{"1", []string{"--transport", "stdio"}, true},
+		{"true", []string{"--read-images=false"}, false},
+		{"", []string{"--read-images"}, true},
+	} {
+		cfg, err := Parse(append(tc.args, "--wiki", dir), func(k string) string {
+			return map[string]string{"WIKI_READ_IMAGES": tc.value}[k]
+		})
+		if err != nil || cfg.ReadImages != tc.on || cfg.RawURL != "" || cfg.FilesURL != "" {
+			t.Errorf("%v: %v %v", tc, cfg.ReadImages, err)
+		}
+	}
+	_, err := Parse([]string{"--wiki", dir}, func(k string) string { return map[string]string{"WIKI_READ_IMAGES": "yes"}[k] })
+	if err == nil || !strings.Contains(err.Error(), "WIKI_READ_IMAGES") {
+		t.Error(err)
+	}
+}

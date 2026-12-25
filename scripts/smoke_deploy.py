@@ -169,12 +169,15 @@ def check_config():
     assert mcp["environment"]["WIKI_NAME"] == "hr", mcp["environment"]
     assert mcp["environment"]["WIKI_BASE_URL"] == "", mcp["environment"]
     assert mcp["environment"]["WIKI_RAW_URL"] == "", mcp["environment"]
+    assert mcp["environment"]["WIKI_READ_IMAGES"] == "false", mcp["environment"]
     assert "WIKI_FILES_URL" not in mcp["environment"] and not mcp.get("secrets"), mcp
 
     wiki = {"WIKI_REPO": "https://git.example.invalid/wiki.git", "WIKI_SLUG": "hr"}
     got = config(**wiki, WIKI_GIT_RAW_URL="https://raw.example.invalid/team/wiki", WIKI_REF="main", WIKI_SUBDIR="/docs")
     raw = got["services"]["mcp"]["environment"]["WIKI_RAW_URL"]
     assert raw == "https://raw.example.invalid/team/wiki/main/docs/", raw
+    got = config(**wiki, WIKI_READ_IMAGES="true")
+    assert got["services"]["mcp"]["environment"]["WIKI_READ_IMAGES"] == "true", got["services"]["mcp"]
     got = config(**wiki, WIKI_SERVE_DOCUMENTS="true")
     assert "WIKI_SERVE_DOCUMENTS" not in got["services"]["mcp"]["environment"], got["services"]["mcp"]
     got = config("compose.files.yml", **wiki, WIKI_FILES_ORIGIN=FILES_ORIGIN)

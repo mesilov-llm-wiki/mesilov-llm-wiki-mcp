@@ -74,6 +74,7 @@ stdio — клиент сам запускает контейнер:
 | `--files-addr` | `WIKI_FILES_ADDR` | `127.0.0.1:8082` при `--files-url` |
 | `--serve-documents` | `WIKI_SERVE_DOCUMENTS` | `false`, без [раздачи документов](docs/operations.md#раздача-документов) |
 | `--documents-max-mb` | `WIKI_DOCUMENTS_MAX_MB` | `100`, предел размера документа в мегабайтах |
+| `--read-images` | `WIKI_READ_IMAGES` | `false`, модель [не видит сами картинки](docs/tools.md#картинки-для-модели) |
 | `--transport` | `WIKI_TRANSPORT` | `http`, также `stdio` |
 | `--addr` | `WIKI_ADDR` | `127.0.0.1:8080` |
 | `--allow-any-host` | `WIKI_ALLOW_ANY_HOST` | `false`, защита Host включена |
