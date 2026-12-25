@@ -27,8 +27,10 @@ type Config struct {
 	// listens on. Both are empty when the server serves no files.
 	FilesURL, FilesAddr, FilesSecretFile string
 	// ServeDocuments adds documents of at most DocumentLimit bytes.
-	ServeDocuments                                 bool
-	DocumentLimit                                  int64
+	ServeDocuments bool
+	DocumentLimit  int64
+	// ReadImages lets the model see images, not only their type and size.
+	ReadImages                                     bool
 	ReportGaps, AllowAnyHost, HealthCheck, Version bool
 	// Analytics is off, pages or queries.
 	Analytics, AnalyticsLog string
@@ -47,6 +49,7 @@ func Parse(args []string, env func(string) string) (Config, error) {
 	flags.StringVar(&c.FilesSecretFile, "files-secret-file", env("WIKI_FILES_SECRET_FILE"), "file with the secret for signatures")
 	flags.StringVar(&c.FilesAddr, "files-addr", env("WIKI_FILES_ADDR"), "HTTP address of the file port")
 	flags.BoolVar(&c.ServeDocuments, "serve-documents", false, "serve documents on the file port too")
+	flags.BoolVar(&c.ReadImages, "read-images", false, "let the model see images")
 	maxMB := flags.String("documents-max-mb", env("WIKI_DOCUMENTS_MAX_MB"), "largest document to serve, in megabytes")
 	flags.StringVar(&c.Transport, "transport", env("WIKI_TRANSPORT"), "http or stdio")
 	flags.StringVar(&c.Addr, "addr", env("WIKI_ADDR"), "HTTP address")
@@ -85,7 +88,7 @@ func Parse(args []string, env func(string) string) (Config, error) {
 	}
 	seen := map[string]bool{}
 	flags.Visit(func(f *flag.Flag) { seen[f.Name] = true })
-	for name, dst := range map[string]*bool{"allow-any-host": &c.AllowAnyHost, "report-gaps": &c.ReportGaps, "serve-documents": &c.ServeDocuments} {
+	for name, dst := range map[string]*bool{"allow-any-host": &c.AllowAnyHost, "report-gaps": &c.ReportGaps, "serve-documents": &c.ServeDocuments, "read-images": &c.ReadImages} {
 		if seen[name] {
 			continue
 		}

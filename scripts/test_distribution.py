@@ -70,7 +70,8 @@ class DistributionTest(unittest.TestCase):
         self.assertEqual(mcp["environment"]["WIKI_RAW_URL"],
                          "${WIKI_GIT_RAW_URL:+${WIKI_GIT_RAW_URL}/${WIKI_REF:-HEAD}${WIKI_SUBDIR:-}/}")
         self.assertNotRegex((ROOT / "deploy/wiki/.env.example").read_text(),
-                            r"(?m)^(WIKI_WEB_URL|WIKI_GIT_RAW_URL|WIKI_FILES_ORIGIN|WIKI_SERVE_DOCUMENTS|WIKI_DOCUMENTS_MAX_MB)=")
+                            r"(?m)^(WIKI_WEB_URL|WIKI_GIT_RAW_URL|WIKI_FILES_ORIGIN|WIKI_SERVE_DOCUMENTS|WIKI_DOCUMENTS_MAX_MB|WIKI_READ_IMAGES)=")
+        self.assertEqual(mcp["environment"]["WIKI_READ_IMAGES"], "${WIKI_READ_IMAGES:-false}")
         self.assertNotIn("ports", sync)
         self.assertEqual(mcp["healthcheck"]["test"], ["CMD", "/llm-wiki-mcp", "--healthcheck"])
         env = (ROOT / "deploy/wiki/.env.example").read_text()

@@ -1,5 +1,6 @@
 """Check a local Docker image on the pinned Hexlet snapshot and a second wiki."""
 from contextlib import contextmanager
+import base64
 import hashlib
 import json
 import os
@@ -23,14 +24,14 @@ def snapshot(root):
 
 
 @contextmanager
-def serve(image, root, logs=None, user=f"{os.getuid()}:{os.getgid()}"):
+def serve(image, root, logs=None, user=f"{os.getuid()}:{os.getgid()}", env=()):
     mounts = ["-v", f"{root}:/wiki:ro"]
     args = ["--wiki", "/wiki", "--addr", "0.0.0.0:8080"]
     if logs:
         mounts += ["-v", f"{logs}:/logs"]
         args += ["--report-gaps", "--gap-log", "/logs/gaps.jsonl"]
     cid = docker("run", "-d", "--read-only", *(["--user", user] if user else []),
-                 "-p", "127.0.0.1::8080", *mounts, image, *args)
+                 "-p", "127.0.0.1::8080", *(f"-e{e}" for e in env), *mounts, image, *args)
     try:
         base = "http://" + docker("port", cid, "8080/tcp")
         for _ in range(50):
@@ -110,6 +111,8 @@ def check(image, root, work):
     (other / "knowledge").mkdir(parents=True)
     (other / "index.md").write_text('---\nokf_version: "0.3"\n---\n# Other wiki\n')
     (other / "knowledge/note.md").write_text("# Note\n\nReadable without --user.\n")
+    picture = b"\x89PNG\r\n\x1a\n\x00smoke"
+    (other / "knowledge/scheme.png").write_bytes(picture)
     # Without --user the image runs as 65532, so the wiki must be readable by others.
     for path in [other, *other.rglob("*")]:
         path.chmod(0o755 if path.is_dir() else 0o644)
@@ -119,6 +122,12 @@ def check(image, root, work):
         assert "# Other wiki" in overview["content"][0]["text"]
         page = rpc(url, "tools/call", name="wiki_read", arguments={"path": "knowledge/note.md"})
         assert any("Readable without --user." in c["text"] for c in page["content"])
+        page = rpc(url, "tools/call", name="wiki_read", arguments={"path": "knowledge/scheme.png"})
+        assert [c["type"] for c in page["content"]] == ["text"], page
+    with serve(image, other, env=["WIKI_READ_IMAGES=true"]) as url:
+        page = rpc(url, "tools/call", name="wiki_read", arguments={"path": "knowledge/scheme.png"})
+        assert page["content"][1:] == [{"type": "image", "mimeType": "image/png",
+                                        "data": base64.b64encode(picture).decode()}], page
     check_volume(image, other)
     with serve(image, other, logs) as url:
         overview = rpc(url, "tools/call", name="wiki_overview", arguments={})
