@@ -94,6 +94,7 @@ func TestAnalyticsRead(t *testing.T) {
 		{args{"path": "/" + testwiki.Article}, []any{testwiki.Article}},
 		{args{"path": testwiki.Article, "offset": 10}, []any{testwiki.Article}},
 		{args{"paths": []string{testwiki.Article, testwiki.Other, "/" + testwiki.Article}}, []any{testwiki.Article, testwiki.Other}},
+		{args{"paths": []string{testwiki.Article, xlsx, "knowledge/analytics"}}, []any{testwiki.Article, xlsx, "knowledge/analytics/"}},
 		{args{"path": "knowledge/analytics"}, []any{"knowledge/analytics/"}},
 		{args{"path": ""}, []any{"/"}},
 		{args{"path": xlsx}, []any{xlsx}},
@@ -104,7 +105,6 @@ func TestAnalyticsRead(t *testing.T) {
 	for code, in := range map[string]args{
 		"not_found":      {"path": "knowledge/ivan-petrov-salary.md"},
 		"invalid_offset": {"path": testwiki.Article, "offset": 99999},
-		"invalid_page":   {"paths": []string{"knowledge/index.md", "raw/README.md"}},
 	} {
 		invokeTool(t, c, "wiki_read", in, nil, true)
 		same(t, take(t, &log), args{"tool": "wiki_read", "error": code})
