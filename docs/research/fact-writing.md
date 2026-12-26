@@ -112,7 +112,7 @@ Add fact: invoice retention | author ivanov <ivanov@example.com> | committer Wik
 type: Source
 sources:
   - resource: "Устное сообщение администратора склада 2026-12-24; передал ivanov <ivanov@example.com> 2026-12-25, записи нет"
-x-llmwiki-retrieved: "2026-12-25"
+x-mslvllmwiki-retrieved: "2026-12-25"
 ---
 # Срок хранения накладных
 
@@ -129,6 +129,8 @@ x-llmwiki-retrieved: "2026-12-25"
 
 Кто сказал факт, сервис знает только со слов сотрудника. Кто его передал,
 подтверждает JWT. Формат — «Устное сообщение и пересказ» из llm-wiki-skill.
+Префикс `x-mslvllmwiki-` ещё не выпущен, его вводит
+[llm-wiki-skill#94](https://github.com/mesilov-llm-wiki/llm-wiki-skill/issues/94).
 
 Email попадает в историю Git навсегда. Если репозиторий публичный, его увидят
 все. Включать запись стоит только для закрытых вики.
